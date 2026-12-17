@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **Undo keeps your place.** Ctrl+Z and the Undo button now take back the last change, including typing that hadn't saved yet, and stay on the entry you were editing instead of clearing the selection. In the Raw YAML view, Ctrl+Z undoes typing there.
+- **A real main menu.** The menu is a standard GNOME menu with its shortcuts shown, opens with F10, and has Keyboard Shortcuts (Ctrl+?).
+- **Raw YAML no longer loses edits.** Switching to Raw YAML shows the entry as it is now, and your YAML is applied when you press Apply or switch back. YAML that doesn't parse says why and stays open. The separate Save button is gone from the form, which already saves as you type.
+- **Clearer form.** Category comes first, Date Type is a proper row, fields have example placeholders, and the citation key moved to its own group at the bottom with a plain error message when it is blank or taken.
+- **Faster bullets.** Enter in a description bullet starts the next one; Alt+Up and Alt+Down move it.
+- **Keyboard and screen readers.** Every button and field has a name screen readers can read out. Escape closes secondary windows, Delete asks to delete the selected entry, Ctrl+D duplicates it, Ctrl+E adds one, Ctrl+F searches and F9 shows or hides the sidebar. A row's delete and menu buttons stay visible on the selected row.
+- **Empty list explains itself.** When nothing matches, the list says so and offers Clear Filters; an empty file offers Add Entry.
+
 ## [0.6.0] "Quiet Scroll" — 2026-11-17 — What's new, for Porog
 
 ### Added

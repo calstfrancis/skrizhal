@@ -120,6 +120,7 @@ pub fn show(window: &adw::ApplicationWindow) {
         .default_width(560)
         .default_height(640)
         .build();
+    super::a11y::close_on_escape(&dialog);
 
     let toolbar_view = adw::ToolbarView::new();
     {

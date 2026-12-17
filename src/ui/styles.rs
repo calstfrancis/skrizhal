@@ -36,6 +36,16 @@ const GLOBAL_CSS: &str = "\
         text-transform: uppercase; \
         opacity: 0.55; \
         padding: 2px 4px; \
+    } \
+    /* fond.css hides a row's secondary buttons until the pointer is over \
+       it, which leaves them invisible to anyone on a keyboard or a touch \
+       screen. Show them on the selected or focused row as well, and at full \
+       strength once one of them has focus. */ \
+    row:selected .fond-onhover, row:focus-within .fond-onhover { \
+        opacity: 0.7; \
+    } \
+    row .fond-onhover:hover, row .fond-onhover:focus-within { \
+        opacity: 1; \
     }";
 
 /// Loads all static, app-wide CSS once.

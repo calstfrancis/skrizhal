@@ -57,8 +57,11 @@ No GTK/libadwaita dependency — just `serde`/`serde_yaml_ng`/`thiserror` — so
 
 - Sidebar: search + category/tag filters over an `adw::ActionRow` list, plus a sort selector
   (newest-first by default, or by title/category) that persists across launches.
-- Edits autosave — debounced while typing, and flushed immediately on selection change or window
-  close. Save (Ctrl+S) stays as an explicit commit, and is the only thing that commits Raw YAML.
+- Edits autosave — debounced while typing, and flushed immediately on selection change, Undo or
+  window close. Raw YAML is applied with Apply (Ctrl+S) or by switching back to the form; YAML that
+  doesn't parse is reported and the view stays open.
+- Every command is a window action with a shortcut, listed in Keyboard Shortcuts (Ctrl+?) and the
+  main menu (F10). Ctrl+Z undoes the last change to the file and keeps the entry selected.
 - Detail pane: structured form for common fields, a Date Type dropdown (Single Date / Date Range /
   Ongoing) with Start/End fields, a category suggestion popover with placeholder text, a dynamic
   add/remove list for category-specific ("Additional Fields") entries, and a "Raw YAML" toggle to
@@ -67,7 +70,7 @@ No GTK/libadwaita dependency — just `serde`/`serde_yaml_ng`/`thiserror` — so
   or reload it — live error feedback, plus a hard block in both save paths, prevent duplicates.
 - Add seeds the new entry's category/tag from whatever filters are active, so it's actually
   visible in the current view instead of vanishing into a filtered-out state.
-- Duplicate/Delete per row; Delete confirms first.
+- Duplicate/Delete per row (row menu, Ctrl+D, Delete key); Delete confirms first.
 - Manage Tags dialog: rename a tag everywhere at once; renaming onto an existing tag name merges
   the two.
 - CV Profiles dialog: build named, ordered CV section sets, each section showing a live count of

@@ -54,6 +54,7 @@ pub fn show(parent: &adw::ApplicationWindow, state: &SharedState, on_change: &Ch
         .default_width(620)
         .default_height(640)
         .build();
+    super::a11y::close_on_escape(&window);
 
     let toasts = adw::ToastOverlay::new();
     let header = adw::HeaderBar::new();

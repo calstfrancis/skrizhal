@@ -27,7 +27,7 @@ pub struct DetailWidgets {
     pub org_warning: gtk4::Image,
     pub location_row: adw::EntryRow,
     pub location_warning: gtk4::Image,
-    pub date_mode_dropdown: gtk4::DropDown,
+    pub date_mode_dropdown: adw::ComboRow,
     pub start_date_row: adw::EntryRow,
     pub date_warning: gtk4::Image,
     pub end_date_row: adw::EntryRow,
@@ -41,6 +41,8 @@ pub struct DetailWidgets {
     pub extra_rows: Rc<RefCell<Vec<ExtraRow>>>,
     pub raw_view: sourceview5::View,
     pub save_button: gtk4::Button,
+    /// Spells out what's wrong with the Key, so the error isn't only red.
+    pub key_error_label: gtk4::Label,
     pub outer_stack: gtk4::Stack,
     pub empty_add_button: gtk4::Button,
     /// True while a brand-new (never-saved) entry's Key should keep following
@@ -66,6 +68,9 @@ impl DetailWidgets {
         }
     }
 }
+
+const FORM_HINT: &str = "Changes are saved as you type.";
+const RAW_HINT: &str = "YAML changes apply when you press Apply or leave this view.";
 
 fn entry_row(title: &str) -> adw::EntryRow {
     adw::EntryRow::builder().title(title).build()
@@ -159,6 +164,16 @@ fn add_extra_row(
         .build();
     let remove_btn = gtk4::Button::from_icon_name("list-remove-symbolic");
     remove_btn.add_css_class("flat");
+    remove_btn.set_tooltip_text(Some("Remove Field"));
+    super::a11y::set_label(&key_entry, "Field name");
+    super::a11y::set_label(
+        &value_entry,
+        &if key.is_empty() {
+            "Field value".to_string()
+        } else {
+            format!("{key} value")
+        },
+    );
     hbox.append(&key_entry);
     hbox.append(&value_entry);
     hbox.append(&remove_btn);
@@ -187,8 +202,16 @@ fn add_extra_row(
                 .map(|(r, _, _)| r.clone())
         };
         if let Some(row) = row_to_remove {
+            // Focus would otherwise fall back to the top of the window.
+            let neighbour = row
+                .next_sibling()
+                .or_else(|| row.prev_sibling())
+                .and_then(|w| w.downcast::<gtk4::ListBoxRow>().ok());
             extra_list_for_remove.remove(&row);
             rows_for_remove.borrow_mut().retain(|(r, _, _)| r != &row);
+            if let Some(n) = neighbour {
+                n.child_focus(gtk4::DirectionType::TabForward);
+            }
             DetailWidgets::notify_dirty(&on_dirty_for_remove);
         }
     });
@@ -223,6 +246,13 @@ pub fn suggest_category_fields(widgets: &DetailWidgets, category: &str) {
     }
 }
 
+/// Where a bullet at `index` lands when moved by `delta`, or `None` if that
+/// would run off either end of a list of `len` bullets.
+pub fn move_target(index: usize, delta: i32, len: usize) -> Option<usize> {
+    let target = index as i64 + delta as i64;
+    (0..len as i64).contains(&target).then_some(target as usize)
+}
+
 /// Appends one bullet row. Bullets are the highest-churn, highest-value
 /// content on a CV, so each gets its own row with reorder and remove
 /// controls plus a live character count — a single wrapped text blob made
@@ -232,6 +262,19 @@ pub fn add_description_row(
     rows: &Rc<RefCell<Vec<DescriptionRow>>>,
     on_dirty: &DirtyHook,
     text: &str,
+) -> gtk4::Entry {
+    insert_description_row(list, rows, on_dirty, text, None)
+}
+
+/// Inserts one bullet row at `position` (or at the end). Enter in a bullet
+/// starts the next one right below it, and Alt+Up/Down moves it, so a list of
+/// bullets can be written and ordered without reaching for the mouse.
+fn insert_description_row(
+    list: &gtk4::ListBox,
+    rows: &Rc<RefCell<Vec<DescriptionRow>>>,
+    on_dirty: &DirtyHook,
+    text: &str,
+    position: Option<usize>,
 ) -> gtk4::Entry {
     let hbox = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     hbox.set_margin_top(4);
@@ -244,17 +287,19 @@ pub fn add_description_row(
         .text(text)
         .hexpand(true)
         .build();
+    super::a11y::set_label(&entry, "Description bullet");
     let count_label = gtk4::Label::builder()
         .css_classes(["dim-label", "caption", "numeric"])
         .width_chars(4)
         .xalign(1.0)
+        .tooltip_text("Characters")
         .build();
     let up_btn = gtk4::Button::from_icon_name("go-up-symbolic");
     let down_btn = gtk4::Button::from_icon_name("go-down-symbolic");
     let remove_btn = gtk4::Button::from_icon_name("list-remove-symbolic");
     for (btn, tip) in [
-        (&up_btn, "Move Up"),
-        (&down_btn, "Move Down"),
+        (&up_btn, "Move Up (Alt+Up)"),
+        (&down_btn, "Move Down (Alt+Down)"),
         (&remove_btn, "Remove Bullet"),
     ] {
         btn.add_css_class("flat");
@@ -267,13 +312,20 @@ pub fn add_description_row(
     hbox.append(&up_btn);
     hbox.append(&down_btn);
     hbox.append(&remove_btn);
-    list.append(&hbox);
 
-    let row = list
-        .last_child()
+    let len = rows.borrow().len();
+    let position = position.unwrap_or(len).min(len);
+    list.insert(&hbox, position as i32);
+    let row = hbox
+        .parent()
         .and_downcast::<gtk4::ListBoxRow>()
-        .expect("ListBox wraps appended child in a ListBoxRow");
-    rows.borrow_mut().push((row.clone(), entry.clone()));
+        .expect("ListBox wraps inserted child in a ListBoxRow");
+    // Rows only hold fields; focus belongs on the field, not the row.
+    row.set_activatable(false);
+    row.set_focusable(false);
+    super::a11y::set_label(&row, "Bullet");
+    rows.borrow_mut()
+        .insert(position, (row.clone(), entry.clone()));
 
     let update_count = {
         let count_label = count_label.clone();
@@ -294,20 +346,22 @@ pub fn add_description_row(
     // Reordering swaps the text rather than the widgets: the rows are already
     // in the list in order, and moving GTK children around mid-signal is a
     // reliable way to invalidate the very iteration that triggered it.
-    for (btn, delta) in [(&up_btn, -1i32), (&down_btn, 1i32)] {
+    let move_by: Rc<dyn Fn(i32)> = {
         let rows = rows.clone();
-        let entry = entry.clone();
+        let entry = entry.downgrade();
         let on_dirty = on_dirty.clone();
-        btn.connect_clicked(move |_| {
+        Rc::new(move |delta: i32| {
+            let Some(entry) = entry.upgrade() else {
+                return;
+            };
             let rows_ref = rows.borrow();
             let Some(index) = rows_ref.iter().position(|(_, e)| e == &entry) else {
                 return;
             };
-            let target = index as i32 + delta;
-            if target < 0 || target as usize >= rows_ref.len() {
+            let Some(target) = move_target(index, delta, rows_ref.len()) else {
                 return;
-            }
-            let other = rows_ref[target as usize].1.clone();
+            };
+            let other = rows_ref[target].1.clone();
             let this_text = entry.text().to_string();
             let other_text = other.text().to_string();
             drop(rows_ref);
@@ -315,6 +369,39 @@ pub fn add_description_row(
             other.set_text(&this_text);
             other.grab_focus();
             DetailWidgets::notify_dirty(&on_dirty);
+        })
+    };
+    for (btn, delta) in [(&up_btn, -1i32), (&down_btn, 1i32)] {
+        let move_by = move_by.clone();
+        btn.connect_clicked(move |_| move_by(delta));
+    }
+    {
+        let move_by = move_by.clone();
+        let keys = gtk4::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            if !mods.contains(gtk4::gdk::ModifierType::ALT_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                gtk4::gdk::Key::Up => move_by(-1),
+                gtk4::gdk::Key::Down => move_by(1),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        entry.add_controller(keys);
+    }
+    {
+        let rows = rows.clone();
+        let list = list.clone();
+        let on_dirty = on_dirty.clone();
+        entry.connect_activate(move |e| {
+            let index = rows.borrow().iter().position(|(_, x)| x == e);
+            let Some(index) = index else {
+                return;
+            };
+            let next = insert_description_row(&list, &rows, &on_dirty, "", Some(index + 1));
+            next.grab_focus();
         });
     }
     {
@@ -323,16 +410,24 @@ pub fn add_description_row(
         let entry = entry.clone();
         let on_dirty = on_dirty.clone();
         remove_btn.connect_clicked(move |_| {
-            let target = rows
-                .borrow()
-                .iter()
-                .find(|(_, e)| e == &entry)
-                .map(|(r, _)| r.clone());
-            if let Some(row) = target {
-                list.remove(&row);
-                rows.borrow_mut().retain(|(r, _)| r != &row);
-                DetailWidgets::notify_dirty(&on_dirty);
+            let (target, neighbour) = {
+                let rows = rows.borrow();
+                let Some(index) = rows.iter().position(|(_, e)| e == &entry) else {
+                    return;
+                };
+                let neighbour = rows
+                    .get(index + 1)
+                    .or_else(|| index.checked_sub(1).and_then(|i| rows.get(i)))
+                    .map(|(_, e)| e.clone());
+                (rows[index].0.clone(), neighbour)
+            };
+            list.remove(&target);
+            rows.borrow_mut().retain(|(r, _)| r != &target);
+            // Focus would otherwise fall back to the top of the window.
+            if let Some(n) = neighbour {
+                n.grab_focus();
             }
+            DetailWidgets::notify_dirty(&on_dirty);
         });
     }
     entry
@@ -375,14 +470,28 @@ pub fn build() -> DetailWidgets {
     root.set_margin_end(12);
 
     let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let messages = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    messages.set_hexpand(true);
+    messages.set_valign(gtk4::Align::Center);
+    let key_error_label = gtk4::Label::builder()
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["error"])
+        .visible(false)
+        .build();
     let warnings_label = gtk4::Label::builder()
         .wrap(true)
         .xalign(0.0)
         .css_classes(["dim-label"])
-        .hexpand(true)
         .build();
-    let raw_toggle = gtk4::ToggleButton::builder().label("Raw YAML").build();
-    top_bar.append(&warnings_label);
+    messages.append(&key_error_label);
+    messages.append(&warnings_label);
+    let raw_toggle = gtk4::ToggleButton::builder()
+        .label("Raw YAML")
+        .tooltip_text("Edit this entry as YAML text")
+        .valign(gtk4::Align::Center)
+        .build();
+    top_bar.append(&messages);
     top_bar.append(&raw_toggle);
     root.append(&top_bar);
 
@@ -399,13 +508,15 @@ pub fn build() -> DetailWidgets {
     let common_group = adw::PreferencesGroup::builder().title("Entry").build();
     let key_row = entry_row("Key");
     let category_row = entry_row("Category");
-    set_placeholder(&category_row, "Education, Employment, Awards, etc...");
+    set_placeholder(&category_row, "Education, Employment, Award…");
 
     let category_suggest = gtk4::MenuButton::builder()
         .icon_name("pan-down-symbolic")
         .valign(gtk4::Align::Center)
         .css_classes(["flat"])
+        .tooltip_text("Choose a Category")
         .build();
+    super::a11y::set_label(&category_suggest, "Choose a category");
     let category_popover = gtk4::Popover::new();
     let category_popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     for spec in skrizhal_core::CATEGORY_REGISTRY {
@@ -460,25 +571,35 @@ pub fn build() -> DetailWidgets {
         select_all_on_focus(row);
     }
 
-    common_group.add(&key_row);
+    // Category leads: it's the first decision about a new entry, and it
+    // decides which extra fields get offered. The Key is a machine
+    // identifier that fills itself in, so it lives in its own group below.
     common_group.add(&category_row);
     common_group.add(&title_row);
     common_group.add(&org_row);
     common_group.add(&location_row);
 
-    // ── Date: mode dropdown + start/end rows, folded into the same group ──
-    let date_mode_dropdown =
-        gtk4::DropDown::from_strings(&["Single Date", "Date Range", "Ongoing"]);
-    let date_mode_row = adw::ActionRow::builder().title("Date Type").build();
-    date_mode_row.add_suffix(&date_mode_dropdown);
+    // ── Date: mode combo row + start/end rows, folded into the same group ──
+    // A combo row rather than a drop-down tucked into an action row: the
+    // whole row is the target, and it announces itself as "Date Type".
+    let date_mode_dropdown = adw::ComboRow::builder()
+        .title("Date Type")
+        .model(&gtk4::StringList::new(&[
+            "Single Date",
+            "Date Range",
+            "Ongoing",
+        ]))
+        .build();
     let start_date_row = entry_row("Date");
+    set_placeholder(&start_date_row, "2024 or 2024-09");
     let date_warning = field_warning_icon();
     start_date_row.add_suffix(&date_warning);
     let end_date_row = entry_row("End Date");
+    set_placeholder(&end_date_row, "2025 or 2025-06");
     end_date_row.set_visible(false);
     select_all_on_focus(&start_date_row);
     select_all_on_focus(&end_date_row);
-    common_group.add(&date_mode_row);
+    common_group.add(&date_mode_dropdown);
     common_group.add(&start_date_row);
     common_group.add(&end_date_row);
 
@@ -498,6 +619,7 @@ pub fn build() -> DetailWidgets {
 
     common_group.add(&tags_row);
     form_box.append(&common_group);
+    set_placeholder(&tags_row, "ministry, academic, current");
 
     let desc_label_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let desc_label = gtk4::Label::builder()
@@ -508,12 +630,14 @@ pub fn build() -> DetailWidgets {
         .build();
     let add_bullet_button = gtk4::Button::from_icon_name("list-add-symbolic");
     add_bullet_button.set_tooltip_text(Some("Add Bullet"));
+    add_bullet_button.add_css_class("flat");
     desc_label_row.append(&desc_label);
     desc_label_row.append(&add_bullet_button);
     form_box.append(&desc_label_row);
     let description_list = gtk4::ListBox::new();
     description_list.set_selection_mode(gtk4::SelectionMode::None);
     description_list.add_css_class("boxed-list");
+    super::a11y::set_label(&description_list, "Description bullets");
     form_box.append(&description_list);
     let description_rows: Rc<RefCell<Vec<DescriptionRow>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -526,6 +650,7 @@ pub fn build() -> DetailWidgets {
         .build();
     let add_field_button = gtk4::Button::from_icon_name("list-add-symbolic");
     add_field_button.set_tooltip_text(Some("Add Field"));
+    add_field_button.add_css_class("flat");
     extra_label_row.append(&extra_label);
     extra_label_row.append(&add_field_button);
     form_box.append(&extra_label_row);
@@ -533,9 +658,27 @@ pub fn build() -> DetailWidgets {
     let extra_list = gtk4::ListBox::new();
     extra_list.set_selection_mode(gtk4::SelectionMode::None);
     extra_list.add_css_class("boxed-list");
+    super::a11y::set_label(&extra_list, "Additional fields");
     form_box.append(&extra_list);
 
-    form_scroll.set_child(Some(&form_box));
+    let key_group = adw::PreferencesGroup::builder()
+        .title("Citation Key")
+        .description(
+            "Zerkalo finds this entry by its key. A new entry's key fills itself in \
+             from Organization and Title until you type your own.",
+        )
+        .build();
+    key_group.add(&key_row);
+    form_box.append(&key_group);
+
+    // Keeps lines to a readable length on a wide window instead of
+    // stretching every field across the whole screen.
+    let clamp = adw::Clamp::builder()
+        .maximum_size(760)
+        .tightening_threshold(560)
+        .child(&form_box)
+        .build();
+    form_scroll.set_child(Some(&clamp));
     stack.add_named(&form_scroll, Some("form"));
 
     // ── Raw YAML view, syntax-highlighted via GtkSourceView ────────────
@@ -560,6 +703,7 @@ pub fn build() -> DetailWidgets {
         .left_margin(6)
         .right_margin(6)
         .build();
+    super::a11y::set_label(&raw_view, "Raw YAML for this entry");
     let raw_scroll = gtk4::ScrolledWindow::builder()
         .vexpand(true)
         .child(&raw_view)
@@ -570,21 +714,42 @@ pub fn build() -> DetailWidgets {
     stack.set_visible_child_name("form");
     root.append(&stack);
 
+    // The form saves itself as you type, so a Save button there only raised
+    // the question of whether it had. The button now appears only where it
+    // does something: applying the raw YAML.
+    let bottom_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let save_hint = gtk4::Label::builder()
+        .label(FORM_HINT)
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .css_classes(["dim-label", "caption"])
+        .build();
     let save_button = gtk4::Button::builder()
-        .label("Save")
+        .label("Apply")
+        .tooltip_text("Apply the YAML (Ctrl+S)")
         .css_classes(["suggested-action"])
         .halign(gtk4::Align::End)
+        .visible(false)
         .build();
-    root.append(&save_button);
+    bottom_bar.append(&save_hint);
+    bottom_bar.append(&save_button);
+    root.append(&bottom_bar);
 
     outer_stack.add_named(&root, Some("entry"));
     outer_stack.set_visible_child_name("empty");
 
-    let raw_toggle_clone = raw_toggle.clone();
-    let stack_clone = stack.clone();
-    raw_toggle_clone.connect_toggled(move |btn| {
-        stack_clone.set_visible_child_name(if btn.is_active() { "raw" } else { "form" });
-    });
+    {
+        let stack = stack.clone();
+        let save_button = save_button.clone();
+        let save_hint = save_hint.clone();
+        raw_toggle.connect_toggled(move |btn| {
+            let raw = btn.is_active();
+            stack.set_visible_child_name(if raw { "raw" } else { "form" });
+            save_button.set_visible(raw);
+            save_hint.set_label(if raw { RAW_HINT } else { FORM_HINT });
+        });
+    }
 
     let extra_rows: Rc<RefCell<Vec<ExtraRow>>> = Rc::new(RefCell::new(Vec::new()));
     let on_dirty: DirtyHook = Rc::new(RefCell::new(None));
@@ -652,6 +817,7 @@ pub fn build() -> DetailWidgets {
         extra_rows,
         raw_view,
         save_button,
+        key_error_label,
         outer_stack,
         empty_add_button,
         key_autogen_active: Rc::new(Cell::new(false)),
@@ -741,38 +907,36 @@ pub fn load_entry(widgets: &DetailWidgets, entry: &CvEntry, is_new: bool) {
 
     suggest_category_fields(widgets, &entry.category);
 
-    let raw = skrizhal_core::to_yaml_string(std::slice::from_ref(entry), &Default::default(), &[])
-        .unwrap_or_default();
-    set_text_of(&widgets.raw_view, &raw);
+    set_raw_from_entry(widgets, entry);
 
     update_warnings(widgets, entry);
 }
 
-/// Clears a field's inline warning icon (used before re-applying below).
-fn clear_field_warning(icon: &gtk4::Image) {
-    icon.set_visible(false);
-    icon.set_tooltip_text(None);
-}
-
-fn set_field_warning(icon: &gtk4::Image, message: &str) {
-    icon.set_tooltip_text(Some(message));
-    icon.set_visible(true);
+/// Shows (or, with an empty message, hides) one field's warning: the icon
+/// with its tooltip for the eye, and the same sentence as the row's
+/// description, since a keyboard can't reach an icon's tooltip.
+fn set_field_warning(row: &adw::EntryRow, icon: &gtk4::Image, message: &str) {
+    icon.set_tooltip_text((!message.is_empty()).then_some(message));
+    icon.set_visible(!message.is_empty());
+    super::a11y::set_description(row, message);
 }
 
 pub fn update_warnings(widgets: &DetailWidgets, entry: &CvEntry) {
-    for icon in [
-        &widgets.category_warning,
-        &widgets.org_warning,
-        &widgets.location_warning,
-        &widgets.date_warning,
-        &widgets.tags_warning,
-    ] {
-        clear_field_warning(icon);
+    let fields = [
+        (&widgets.category_row, &widgets.category_warning),
+        (&widgets.org_row, &widgets.org_warning),
+        (&widgets.location_row, &widgets.location_warning),
+        (&widgets.start_date_row, &widgets.date_warning),
+        (&widgets.tags_row, &widgets.tags_warning),
+    ];
+    for (row, icon) in fields {
+        set_field_warning(row, icon, "");
     }
 
     let warnings = validate_entries(std::slice::from_ref(entry));
     if warnings.is_empty() {
         widgets.warnings_label.set_label("");
+        widgets.warnings_label.set_visible(false);
         return;
     }
     let text: Vec<String> = warnings
@@ -780,17 +944,20 @@ pub fn update_warnings(widgets: &DetailWidgets, entry: &CvEntry) {
         .map(|w| match w {
             Warning::UnknownCategory { category, .. } => {
                 let msg = format!("Unrecognized category \"{category}\"");
-                set_field_warning(&widgets.category_warning, &msg);
+                set_field_warning(&widgets.category_row, &widgets.category_warning, &msg);
                 msg
             }
             Warning::MissingRecommendedField { field, .. } => {
                 let msg = format!("Missing recommended field \"{field}\"");
-                match *field {
-                    "organization" => set_field_warning(&widgets.org_warning, &msg),
-                    "location" => set_field_warning(&widgets.location_warning, &msg),
-                    "date" => set_field_warning(&widgets.date_warning, &msg),
-                    "tags" => set_field_warning(&widgets.tags_warning, &msg),
-                    _ => {}
+                let target = match *field {
+                    "organization" => Some((&widgets.org_row, &widgets.org_warning)),
+                    "location" => Some((&widgets.location_row, &widgets.location_warning)),
+                    "date" => Some((&widgets.start_date_row, &widgets.date_warning)),
+                    "tags" => Some((&widgets.tags_row, &widgets.tags_warning)),
+                    _ => None,
+                };
+                if let Some((row, icon)) = target {
+                    set_field_warning(row, icon, &msg);
                 }
                 msg
             }
@@ -798,6 +965,23 @@ pub fn update_warnings(widgets: &DetailWidgets, entry: &CvEntry) {
         })
         .collect();
     widgets.warnings_label.set_label(&text.join("  ·  "));
+    widgets.warnings_label.set_visible(true);
+}
+
+/// The raw YAML buffer, if the raw view is showing and has keyboard focus.
+pub fn focused_raw_buffer(widgets: &DetailWidgets) -> Option<gtk4::TextBuffer> {
+    if !is_raw_active(widgets) || !widgets.raw_view.has_focus() {
+        return None;
+    }
+    Some(widgets.raw_view.buffer())
+}
+
+/// Puts `entry`'s YAML in the raw pane — used when switching to it, so the
+/// text shown is what's stored, edits made in the form included.
+pub fn set_raw_from_entry(widgets: &DetailWidgets, entry: &CvEntry) {
+    let raw = skrizhal_core::to_yaml_string(std::slice::from_ref(entry), &Default::default(), &[])
+        .unwrap_or_default();
+    set_text_of(&widgets.raw_view, &raw);
 }
 
 /// Reads the structured form into a `CvEntry`. Never fails — blank fields
@@ -922,31 +1106,79 @@ pub fn mark_key_dirty_if_user_edit(widgets: &DetailWidgets) {
     widgets.key_autogen_active.set(false);
 }
 
-pub fn key_is_valid(
-    widgets: &DetailWidgets,
+/// What's wrong with `key`, if anything, in words.
+pub fn key_problem(
+    key: &str,
     existing: &[CvEntry],
     original_key: Option<&str>,
-) -> bool {
-    let key = widgets.key_row.text();
+) -> Option<&'static str> {
     let key = key.trim();
     if key.is_empty() {
-        return false;
+        return Some("The key can't be empty.");
     }
-    !existing
+    existing
         .iter()
         .any(|e| e.key == key && Some(e.key.as_str()) != original_key)
+        .then_some("Another entry already uses this key.")
 }
 
-/// Live visual feedback for an empty/duplicate key — doesn't block typing,
-/// but makes it obvious before Save (which hard-rejects it) ever runs.
+/// Live feedback for an empty/duplicate key — doesn't block typing, but makes
+/// it obvious before Save (which hard-rejects it) ever runs. Said in words at
+/// the top of the pane and marked invalid for screen readers, not only red.
 pub fn update_key_error_state(
     widgets: &DetailWidgets,
     existing: &[CvEntry],
     original_key: Option<&str>,
 ) {
-    if key_is_valid(widgets, existing, original_key) {
-        widgets.key_row.remove_css_class("error");
-    } else {
-        widgets.key_row.add_css_class("error");
+    let problem = key_problem(&widgets.key_row.text(), existing, original_key);
+    match problem {
+        None => widgets.key_row.remove_css_class("error"),
+        Some(_) => widgets.key_row.add_css_class("error"),
+    }
+    widgets.key_error_label.set_label(problem.unwrap_or(""));
+    widgets.key_error_label.set_visible(problem.is_some());
+    super::a11y::set_invalid(&widgets.key_row, problem.is_some());
+    super::a11y::set_description(&widgets.key_row, problem.unwrap_or(""));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(key: &str) -> CvEntry {
+        CvEntry {
+            key: key.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn move_target_stays_inside_the_list() {
+        assert_eq!(move_target(0, -1, 3), None);
+        assert_eq!(move_target(2, 1, 3), None);
+        assert_eq!(move_target(1, -1, 3), Some(0));
+        assert_eq!(move_target(1, 1, 3), Some(2));
+        assert_eq!(move_target(0, 1, 0), None);
+    }
+
+    #[test]
+    fn blank_key_is_a_problem() {
+        assert_eq!(
+            key_problem("  ", &[], None),
+            Some("The key can't be empty.")
+        );
+    }
+
+    #[test]
+    fn key_taken_by_another_entry_is_a_problem() {
+        let existing = [entry("a"), entry("b")];
+        assert!(key_problem("b", &existing, Some("a")).is_some());
+    }
+
+    #[test]
+    fn an_entry_keeping_its_own_key_is_fine() {
+        let existing = [entry("a"), entry("b")];
+        assert_eq!(key_problem("a", &existing, Some("a")), None);
+        assert_eq!(key_problem("c", &existing, Some("a")), None);
     }
 }

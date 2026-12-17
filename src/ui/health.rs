@@ -43,6 +43,7 @@ pub fn show(
         .default_width(620)
         .default_height(680)
         .build();
+    super::a11y::close_on_escape(&window);
 
     let header = adw::HeaderBar::new();
 

@@ -18,6 +18,7 @@ pub fn show_manage_tags_dialog(
         .default_width(400)
         .default_height(500)
         .build();
+    super::a11y::close_on_escape(&dialog);
 
     let toolbar_view = adw::ToolbarView::new();
     {

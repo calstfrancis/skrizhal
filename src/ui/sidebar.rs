@@ -39,6 +39,7 @@ pub fn build(window: &adw::ApplicationWindow) -> SidebarWidgets {
         .placeholder_text("Search title, organization, description…")
         .build();
     search_entry.add_css_class("fond-search");
+    super::a11y::set_label(&search_entry, "Search entries");
     root.append(&search_entry);
 
     let filter_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
@@ -51,11 +52,15 @@ pub fn build(window: &adw::ApplicationWindow) -> SidebarWidgets {
     let category_refs: Vec<&str> = category_strings.iter().map(|s| s.as_str()).collect();
     let category_filter = gtk4::DropDown::from_strings(&category_refs);
     category_filter.set_hexpand(true);
+    category_filter.set_tooltip_text(Some("Show one category"));
+    super::a11y::set_label(&category_filter, "Filter by category");
 
     let tag_filter_button = gtk4::MenuButton::builder()
         .label(ALL_TAGS)
         .hexpand(true)
+        .tooltip_text("Show entries with these tags")
         .build();
+    super::a11y::set_label(&tag_filter_button, "Filter by tags");
     let tag_filter_popover = gtk4::Popover::new();
     let tag_filter_popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     let tag_filter_scroll = gtk4::ScrolledWindow::builder()
@@ -79,6 +84,7 @@ pub fn build(window: &adw::ApplicationWindow) -> SidebarWidgets {
     let sort_labels: Vec<&str> = SortMode::ALL.iter().map(|m| m.label()).collect();
     let sort_dropdown = gtk4::DropDown::from_strings(&sort_labels);
     sort_dropdown.set_hexpand(true);
+    super::a11y::set_label(&sort_dropdown, "Sort entries");
     sort_row.append(&sort_label);
     sort_row.append(&sort_dropdown);
     root.append(&sort_row);
@@ -96,6 +102,7 @@ pub fn build(window: &adw::ApplicationWindow) -> SidebarWidgets {
     let list_box = gtk4::ListBox::new();
     list_box.set_selection_mode(gtk4::SelectionMode::Single);
     list_box.add_css_class("fond-list");
+    super::a11y::set_label(&list_box, "CV entries");
     scrolled.set_child(Some(&list_box));
     root.append(&scrolled);
 
@@ -255,9 +262,6 @@ pub fn update_row_in_place(
     }
 }
 
-/// Clears and repopulates the entry list from `state`, applying the current
-/// search/category/tag filters. Rows carry their entry's key as the widget
-/// name so selection handlers can look the entry back up.
 /// Hands the size of the open file to the Porog launcher's status file (`fond-status`),
 /// which that crate writes on its own worker thread and only when the line changes.
 /// A file that could not be parsed has no count worth showing.
@@ -270,10 +274,21 @@ fn report_to_porog(state: &SharedState) {
     fond_status::summary::set("skrizhal", line, None);
 }
 
+/// Clears and repopulates the entry list from `state`, applying the current
+/// search/category/tag filters. Rows carry their entry's key as the widget
+/// name so selection handlers can look the entry back up.
 pub fn refresh_list(widgets: &SidebarWidgets, state: &SharedState, on_change: &ChangeCallback) {
     report_to_porog(state);
+    // Clearing removes the placeholder too, so set it afterwards.
     while let Some(child) = widgets.list_box.first_child() {
         widgets.list_box.remove(&child);
+    }
+    {
+        let s = state.borrow();
+        let filtered = filters_active(&s.search, s.filter_category.as_deref(), &s.filter_tags);
+        widgets
+            .list_box
+            .set_placeholder(Some(&list_placeholder(!s.entries.is_empty(), filtered)));
     }
 
     let sort_mode = state.borrow().sort_mode;
@@ -333,109 +348,58 @@ pub fn refresh_list(widgets: &SidebarWidgets, state: &SharedState, on_change: &C
         meta_label.add_css_class("fond-row-meta");
         row_box.append(&meta_label);
 
-        let menu_button = gtk4::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .valign(gtk4::Align::Center)
-            .css_classes(["flat"])
-            .tooltip_text("More")
-            .build();
-        let popover = gtk4::Popover::new();
-        let popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        let duplicate_btn = gtk4::Button::builder()
-            .label("Duplicate")
-            .css_classes(["flat"])
-            .build();
-        popover_box.append(&duplicate_btn);
-        popover.set_child(Some(&popover_box));
-        menu_button.set_popover(Some(&popover));
-
-        // Delete sits directly on the row (not behind the kebab menu) since
-        // it's the common destructive action users reach for most.
+        // Delete sits directly on the row (not only behind the menu) since
+        // it's the common destructive action users reach for most. The menu
+        // repeats it, so it's also one keyboard-friendly list away, and the
+        // Delete key does it for the selected row.
         let delete_btn = gtk4::Button::builder()
             .icon_name("user-trash-symbolic")
             .valign(gtk4::Align::Center)
             .css_classes(["flat", "destructive-action"])
-            .tooltip_text("Delete")
+            .tooltip_text("Delete Entry")
+            .build();
+        delete_btn.set_action_name(Some("row.delete"));
+
+        let menu = gtk4::gio::Menu::new();
+        menu.append(Some("Duplicate"), Some("row.duplicate"));
+        menu.append(Some("Delete…"), Some("row.delete"));
+        let menu_button = gtk4::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .valign(gtk4::Align::Center)
+            .css_classes(["flat"])
+            .tooltip_text("Entry Menu")
+            .menu_model(&menu)
             .build();
 
-        // Key is read off the row at click time rather than captured: autosave
-        // can rename an entry (auto-generated keys follow Title/Organization)
-        // and rewrite the row's widget name in place, which would leave a
-        // captured key pointing at an entry that no longer exists.
+        // The row's actions read its key at activation time rather than
+        // capturing it: autosave can rename an entry (auto-generated keys
+        // follow Title/Organization) and rewrite the row's widget name in
+        // place, which would leave a captured key pointing at nothing.
+        // Weak, because the row owns the action group that owns these.
+        let actions = gtk4::gio::SimpleActionGroup::new();
         {
+            let duplicate = gtk4::gio::SimpleAction::new("duplicate", None);
             let state = state.clone();
-            let popover = popover.clone();
             let on_change = on_change.clone();
-            // Weak: the row owns this button, which owns this closure — a
-            // strong `row` here would be a reference cycle that outlives
-            // every list rebuild.
-            duplicate_btn.connect_clicked(glib::clone!(@weak row => move |_| {
-                popover.popdown();
-                let key = row.widget_name().to_string();
-                super::state::push_undo(&state);
-                let new_key = {
-                    let mut s = state.borrow_mut();
-                    let Some(idx) = s.entries.iter().position(|e| e.key == key) else {
-                        return;
-                    };
-                    let new_key = skrizhal_core::unique_key(&format!("{key}-copy"), &s.entries);
-                    let dup = s.entries[idx].duplicate_with_key(new_key.clone());
-                    s.entries.push(dup);
-                    new_key
-                };
-                on_change(Some(new_key));
+            duplicate.connect_activate(glib::clone!(@weak row => move |_, _| {
+                duplicate_entry(&state, &row.widget_name(), &on_change);
             }));
+            actions.add_action(&duplicate);
         }
         {
+            let delete = gtk4::gio::SimpleAction::new("delete", None);
             let state = state.clone();
             let on_change = on_change.clone();
             let window = widgets.window.clone();
-            delete_btn.connect_clicked(glib::clone!(@weak row => move |_| {
-                let key = row.widget_name().to_string();
-                // Looked up rather than read off the widget, for the same
-                // reason the key is: autosave can rename an entry underneath
-                // this row between build and click.
-                let label = {
-                    let s = state.borrow();
-                    s.entries
-                        .iter()
-                        .find(|e| e.key == key)
-                        .map(row_title)
-                        .unwrap_or_else(|| key.clone())
-                };
-                let dialog = adw::MessageDialog::new(
-                    Some(&window),
-                    Some(&format!("Delete \"{label}\"?")),
-                    Some("You can undo this with Ctrl+Z."),
-                );
-                dialog.add_response("cancel", "Cancel");
-                dialog.add_response("delete", "Delete");
-                dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-                dialog.set_default_response(Some("cancel"));
-                dialog.set_close_response("cancel");
-                let state = state.clone();
-                let key = key.clone();
-                let on_change = on_change.clone();
-                dialog.connect_response(None, move |dialog, response| {
-                    if response == "delete" {
-                        super::state::push_undo(&state);
-                        {
-                            let mut s = state.borrow_mut();
-                            s.entries.retain(|e| e.key != key);
-                            if s.selected_key.as_deref() == Some(key.as_str()) {
-                                s.selected_key = None;
-                            }
-                        }
-                        on_change(None);
-                    }
-                    dialog.close();
-                });
-                dialog.present();
+            delete.connect_activate(glib::clone!(@weak row => move |_, _| {
+                confirm_delete(&window, &state, &row.widget_name(), &on_change);
             }));
+            actions.add_action(&delete);
         }
+        row.insert_action_group("row", Some(&actions));
 
-        // Destructive and secondary actions appear on hover rather than
-        // sitting permanently in every row.
+        // Secondary actions stay quiet until the row is hovered, selected or
+        // focused (see styles.rs), so a keyboard user sees them too.
         delete_btn.add_css_class("fond-onhover");
         menu_button.add_css_class("fond-onhover");
         row_box.append(&delete_btn);
@@ -450,5 +414,151 @@ pub fn refresh_list(widgets: &SidebarWidgets, state: &SharedState, on_change: &C
     }
     if let Some(last) = widgets.list_box.last_child() {
         last.add_css_class("fond-card-last");
+    }
+}
+
+/// True when anything in the sidebar is narrowing the list.
+pub fn filters_active(search: &str, category: Option<&str>, tags: &[String]) -> bool {
+    !search.trim().is_empty() || category.is_some() || !tags.is_empty()
+}
+
+/// What an empty list should say, and which button it offers. An empty list
+/// with filters on is not the same as an empty file: the first needs a way
+/// back to everything, the second a way to start.
+pub fn empty_list_text(
+    has_entries: bool,
+    filtered: bool,
+) -> (&'static str, &'static str, &'static str) {
+    if has_entries && filtered {
+        (
+            "No Matching Entries",
+            "Nothing matches the search and filters.",
+            "Clear Filters",
+        )
+    } else {
+        (
+            "No Entries Yet",
+            "Add your first job, degree or award.",
+            "Add Entry",
+        )
+    }
+}
+
+fn list_placeholder(has_entries: bool, filtered: bool) -> gtk4::Widget {
+    let (title, body, button_label) = empty_list_text(has_entries, filtered);
+    let page = adw::StatusPage::builder()
+        .title(title)
+        .description(body)
+        .css_classes(["compact"])
+        .build();
+    let button = gtk4::Button::builder()
+        .label(button_label)
+        .halign(gtk4::Align::Center)
+        .css_classes(["pill"])
+        .action_name(if has_entries && filtered {
+            "win.clear-filters"
+        } else {
+            "win.add-entry"
+        })
+        .build();
+    page.set_child(Some(&button));
+    page.upcast()
+}
+
+/// Copies the entry with `key` under a fresh `-copy` key and selects it.
+pub fn duplicate_entry(state: &SharedState, key: &str, on_change: &ChangeCallback) {
+    let new_key = {
+        let s = state.borrow();
+        if !s.entries.iter().any(|e| e.key == key) {
+            return;
+        }
+        skrizhal_core::unique_key(&format!("{key}-copy"), &s.entries)
+    };
+    super::state::push_undo(state);
+    {
+        let mut s = state.borrow_mut();
+        let Some(idx) = s.entries.iter().position(|e| e.key == key) else {
+            return;
+        };
+        let dup = s.entries[idx].duplicate_with_key(new_key.clone());
+        s.entries.push(dup);
+    }
+    on_change(Some(new_key));
+}
+
+/// Asks before deleting the entry with `key`; deletes it on "Delete".
+pub fn confirm_delete(
+    window: &adw::ApplicationWindow,
+    state: &SharedState,
+    key: &str,
+    on_change: &ChangeCallback,
+) {
+    // Looked up rather than read off a widget: autosave can rename an entry
+    // underneath the row that asked.
+    let label = {
+        let s = state.borrow();
+        let Some(entry) = s.entries.iter().find(|e| e.key == key) else {
+            return;
+        };
+        row_title(entry)
+    };
+    let dialog = adw::MessageDialog::new(
+        Some(window),
+        Some(&format!("Delete \"{label}\"?")),
+        Some("You can undo this with Ctrl+Z."),
+    );
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("delete", "Delete");
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let state = state.clone();
+    let key = key.to_string();
+    let on_change = on_change.clone();
+    dialog.connect_response(None, move |dialog, response| {
+        if response == "delete" {
+            super::state::push_undo(&state);
+            {
+                let mut s = state.borrow_mut();
+                s.entries.retain(|e| e.key != key);
+                if s.selected_key.as_deref() == Some(key.as_str()) {
+                    s.selected_key = None;
+                }
+            }
+            on_change(None);
+        }
+        dialog.close();
+    });
+    dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_filters_means_not_filtered() {
+        assert!(!filters_active("  ", None, &[]));
+    }
+
+    #[test]
+    fn any_filter_counts() {
+        assert!(filters_active("ministry", None, &[]));
+        assert!(filters_active("", Some("Award"), &[]));
+        assert!(filters_active("", None, &["current".to_string()]));
+    }
+
+    #[test]
+    fn empty_file_offers_add_not_clear() {
+        assert_eq!(empty_list_text(false, false).2, "Add Entry");
+        // A search over an empty file still has nothing to clear back to.
+        assert_eq!(empty_list_text(false, true).2, "Add Entry");
+    }
+
+    #[test]
+    fn filtered_out_list_offers_clear_filters() {
+        let (title, _, button) = empty_list_text(true, true);
+        assert_eq!(title, "No Matching Entries");
+        assert_eq!(button, "Clear Filters");
     }
 }

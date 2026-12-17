@@ -6,12 +6,6 @@ use crate::config::Config;
 
 const FIELDS: &[(&str, &str)] = &[
     (
-        "Key",
-        "A short, unique identifier for this entry, like a citation key. It \
-         auto-fills from Organization + Title as you type — edit it directly \
-         any time if you'd rather choose your own.",
-    ),
-    (
         "Category",
         "What kind of entry this is — Education, Employment, Award, \
          Publication, and so on. Start typing to see suggestions, or make up \
@@ -26,7 +20,8 @@ const FIELDS: &[(&str, &str)] = &[
     (
         "Date",
         "When this happened. Choose Single Date, Date Range, or Ongoing (for \
-         something still in progress) from the dropdown.",
+         something still in progress) under Date Type, then type a year \
+         (2024) or a year and month (2024-09).",
     ),
     (
         "Tags",
@@ -38,7 +33,8 @@ const FIELDS: &[(&str, &str)] = &[
     ),
     (
         "Description",
-        "Bullet points describing this entry, one per line.",
+        "Bullet points describing this entry. Press Enter in a bullet to \
+         start the next one, and Alt+Up or Alt+Down to move it.",
     ),
     (
         "Additional Fields",
@@ -49,7 +45,14 @@ const FIELDS: &[(&str, &str)] = &[
         "Raw YAML",
         "A toggle in the top corner of the entry pane — switches to editing \
          this entry's data directly as YAML text, for anything the form \
-         doesn't cover.",
+         doesn't cover. Your YAML is applied when you press Apply or switch \
+         back to the form.",
+    ),
+    (
+        "Citation Key",
+        "At the bottom of the form. A short, unique name Zerkalo uses to \
+         find this entry. It fills itself in from Organization and Title \
+         while the entry is new — edit it any time to choose your own.",
     ),
 ];
 
@@ -87,6 +90,7 @@ pub fn show(window: &adw::ApplicationWindow, mark_seen: bool) {
         .default_width(480)
         .default_height(560)
         .build();
+    super::a11y::close_on_escape(&dialog);
 
     let toolbar_view = adw::ToolbarView::new();
     {

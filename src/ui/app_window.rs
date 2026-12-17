@@ -20,6 +20,24 @@ use crate::config::Config;
 
 type RefreshViewCell = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
+/// Why an edit is being committed, which decides where it's read from and
+/// whether a failure is worth telling the user about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Commit {
+    /// A pause in typing. Silent; never reads the raw YAML pane.
+    Debounce,
+    /// Leaving the entry (another row, closing the window). Reads whichever
+    /// pane is showing and says so if the raw YAML can't be applied.
+    Flush,
+    /// Save (Ctrl+S). Reports problems and re-applies filters and sort.
+    Explicit,
+    /// Switching to the raw YAML pane: commit the form first, so the YAML
+    /// shown is what's actually stored.
+    FromForm,
+    /// Switching back to the form: apply the raw YAML first.
+    FromRaw,
+}
+
 /// How long typing pauses before an edit is committed. Long enough not to
 /// write on every keystroke, short enough that clicking away to another app
 /// (rather than to another row, which flushes immediately) can't lose work.
@@ -205,8 +223,10 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let sidebar_toggle = gtk4::ToggleButton::builder()
         .icon_name("sidebar-show-symbolic")
+        .tooltip_text("Show Sidebar (F9)")
         .active(true)
         .build();
+    super::a11y::set_label(&sidebar_toggle, "Show Sidebar");
     {
         let sidebar_revealer = sidebar_revealer.clone();
         let paned = paned.clone();
@@ -248,37 +268,34 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     header.pack_start(&undo_button);
     header.pack_start(&redo_button);
 
+    // A real menu model, not a popover of buttons: it gets arrow-key
+    // navigation, F10, shortcut hints and screen-reader menu semantics for
+    // free, and every item is an action that a shortcut can reach too.
+    let menu = gtk4::gio::Menu::new();
+    let file_section = gtk4::gio::Menu::new();
+    file_section.append(Some("New File…"), Some("win.new-file"));
+    file_section.append(Some("Open…"), Some("win.open"));
+    file_section.append(Some("Save As…"), Some("win.save-as"));
+    file_section.append(Some("Reload from Disk"), Some("win.reload"));
+    file_section.append(Some("Import from BibTeX…"), Some("win.import-bibtex"));
+    menu.append_section(None, &file_section);
+    let data_section = gtk4::gio::Menu::new();
+    data_section.append(Some("Manage Tags…"), Some("win.manage-tags"));
+    data_section.append(Some("CV Profiles…"), Some("win.profiles"));
+    data_section.append(Some("Database Health…"), Some("win.health"));
+    data_section.append(Some("File History…"), Some("win.history"));
+    menu.append_section(None, &data_section);
+    let app_section = gtk4::gio::Menu::new();
+    app_section.append(Some("Preferences"), Some("win.preferences"));
+    app_section.append(Some("Keyboard Shortcuts"), Some("win.show-help-overlay"));
+    app_section.append(Some("Field Guide"), Some("win.field-guide"));
+    menu.append_section(None, &app_section);
     let menu_button = gtk4::MenuButton::builder()
         .icon_name("open-menu-symbolic")
+        .tooltip_text("Main Menu")
+        .primary(true)
+        .menu_model(&menu)
         .build();
-    let menu_popover = gtk4::Popover::new();
-    let menu_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    let new_file_btn = make_menu_item("New File…", Some("Ctrl+N"));
-    let choose_file_btn = make_menu_item("Open…", Some("Ctrl+O"));
-    let save_as_btn = make_menu_item("Save As…", Some("Ctrl+Shift+S"));
-    let reload_btn = make_menu_item("Reload from Disk", None);
-    let import_btn = make_menu_item("Import from BibTeX…", None);
-    let manage_tags_btn = make_menu_item("Manage Tags…", None);
-    let profiles_btn = make_menu_item("CV Profiles…", None);
-    let health_btn = make_menu_item("Database Health…", None);
-    let history_btn = make_menu_item("File History…", None);
-    let preferences_btn = make_menu_item("Preferences…", None);
-    let field_guide_btn = make_menu_item("Field Guide…", None);
-    menu_box.append(&new_file_btn);
-    menu_box.append(&choose_file_btn);
-    menu_box.append(&save_as_btn);
-    menu_box.append(&reload_btn);
-    menu_box.append(&import_btn);
-    menu_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    menu_box.append(&manage_tags_btn);
-    menu_box.append(&profiles_btn);
-    menu_box.append(&health_btn);
-    menu_box.append(&history_btn);
-    menu_box.append(&preferences_btn);
-    menu_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    menu_box.append(&field_guide_btn);
-    menu_popover.set_child(Some(&menu_box));
-    menu_button.set_popover(Some(&menu_popover));
     header.pack_end(&menu_button);
 
     // ── Status bar ───────────────────────────────────────────────────
@@ -389,12 +406,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     // and navigating to another row silently discarded them. Field edits now
     // commit on a debounce and on selection change, with undo as the net.
     //
-    // `explicit` distinguishes the Save button from a debounce tick: an
-    // explicit save reports failures as toasts and runs a full refresh (so
-    // filters and sort re-apply), while an autosave stays silent and patches
-    // the affected row in place, because rebuilding the list under a typing
-    // user would reload the form and eat the keystroke mid-word.
-    let commit_edit: Rc<dyn Fn(bool)> = Rc::new({
+    // `Commit` says where the edit is read from and how loudly: an explicit
+    // save reports failures as toasts and runs a full refresh (so filters and
+    // sort re-apply), while an autosave stays silent and patches the affected
+    // row in place, because rebuilding the list under a typing user would
+    // reload the form and eat the keystroke mid-word. Returns false only when
+    // the edit couldn't be committed (bad YAML, empty or taken key).
+    let commit_edit: Rc<dyn Fn(Commit) -> bool> = Rc::new({
         let state = state.clone();
         let detail_widgets = detail_widgets.clone();
         let sidebar_widgets = sidebar_widgets.clone();
@@ -405,19 +423,27 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let undo_button = undo_button.clone();
         let redo_button = redo_button.clone();
         let external_change_banner = external_change_banner.clone();
-        move |explicit: bool| {
+        move |commit: Commit| {
             if suppress_autosave.get() {
-                return;
+                return true;
             }
             let Some(original_key) = state.borrow().selected_key.clone() else {
-                return;
+                return true;
             };
-            // Raw YAML commits only on an explicit Save — a debounce would be
-            // parsing half-typed YAML and failing on nearly every keystroke.
-            let raw = detail::is_raw_active(&detail_widgets);
-            if raw && !explicit {
-                return;
+            let raw = match commit {
+                Commit::FromForm => false,
+                Commit::FromRaw => true,
+                _ => detail::is_raw_active(&detail_widgets),
+            };
+            // Raw YAML never commits on a debounce — that would be parsing
+            // half-typed YAML and failing on nearly every keystroke. It does
+            // commit when you leave it (another entry, the form, closing the
+            // window), so switching away no longer throws the edit out.
+            if raw && commit == Commit::Debounce {
+                return true;
             }
+            let explicit = commit == Commit::Explicit;
+            let report = commit != Commit::Debounce && commit != Commit::FromForm;
             let result = if raw {
                 detail::read_raw(&detail_widgets)
             } else {
@@ -426,18 +452,20 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             let mut new_entry = match result {
                 Ok(e) => e,
                 Err(err) => {
-                    if explicit {
-                        toast_overlay.add_toast(adw::Toast::new(&err));
+                    if report {
+                        toast_overlay.add_toast(adw::Toast::new(&format!(
+                            "The raw YAML wasn't applied: {err}"
+                        )));
                     }
-                    return;
+                    return false;
                 }
             };
             new_entry.key = new_entry.key.trim().to_string();
             if new_entry.key.is_empty() {
-                if explicit {
+                if report {
                     toast_overlay.add_toast(adw::Toast::new("Key can't be empty."));
                 }
-                return;
+                return false;
             }
             let collides = state
                 .borrow()
@@ -445,13 +473,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 .iter()
                 .any(|e| e.key == new_entry.key && e.key != original_key);
             if collides {
-                if explicit {
+                if report {
                     toast_overlay.add_toast(adw::Toast::new(&format!(
                         "Key \"{}\" is already used by another entry.",
                         new_entry.key
                     )));
                 }
-                return;
+                return false;
             }
             let existing_idx = state
                 .borrow()
@@ -461,7 +489,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             let Some(idx) = existing_idx else {
                 // Selection points at an entry that's gone (deleted, or undone
                 // out of existence). Committing here would resurrect it.
-                return;
+                return true;
             };
             // `order` has no form field, so `read_form` always reports None.
             // Carry the stored value across, or every save would quietly strip
@@ -470,7 +498,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 new_entry.order = state.borrow().entries[idx].order;
             }
             if state.borrow().entries[idx] == new_entry {
-                return;
+                return true;
             }
             // One undo snapshot per entry per editing session — otherwise a
             // sentence of typing would flush the whole 50-deep stack.
@@ -504,6 +532,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 undo_button.set_sensitive(state::can_undo(&state));
                 redo_button.set_sensitive(state::can_redo(&state));
             }
+            true
         }
     });
 
@@ -513,7 +542,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let autosave_generation = autosave_generation.clone();
         move || {
             autosave_generation.set(autosave_generation.get() + 1);
-            commit_edit(false);
+            commit_edit(Commit::Flush);
         }
     });
 
@@ -521,17 +550,20 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let commit_edit = commit_edit.clone();
         let autosave_generation = autosave_generation.clone();
         let suppress_autosave = suppress_autosave.clone();
+        let undo_button = undo_button.clone();
         let schedule: Rc<dyn Fn()> = Rc::new(move || {
             if suppress_autosave.get() {
                 return;
             }
+            // Typing that hasn't been saved yet can already be undone.
+            undo_button.set_sensitive(true);
             let generation = autosave_generation.get() + 1;
             autosave_generation.set(generation);
             let commit_edit = commit_edit.clone();
             let autosave_generation = autosave_generation.clone();
             glib::timeout_add_local_once(AUTOSAVE_DEBOUNCE, move || {
                 if autosave_generation.get() == generation {
-                    commit_edit(false);
+                    commit_edit(Commit::Debounce);
                 }
             });
         });
@@ -621,71 +653,34 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let state = state.clone();
         let on_change = on_change.clone();
-        undo_button.connect_clicked(move |_| {
+        let flush_autosave = flush_autosave.clone();
+        undo_button.connect_clicked(move |button| {
+            // Typing that hasn't hit its autosave pause yet is the newest
+            // change; commit it first so Undo takes back that, and not
+            // whatever was edited before it.
+            flush_autosave();
             if state::undo(&state) {
-                on_change(None);
+                // Stay on the entry being edited. If the undo removed it
+                // (undoing an Add), on_change falls back to no selection.
+                let keep = state.borrow().selected_key.clone();
+                on_change(keep);
+                caret_to_end(button);
+            } else {
+                button.set_sensitive(state::can_undo(&state));
             }
         });
     }
     {
         let state = state.clone();
         let on_change = on_change.clone();
-        redo_button.connect_clicked(move |_| {
+        redo_button.connect_clicked(move |button| {
             if state::redo(&state) {
-                on_change(None);
+                let keep = state.borrow().selected_key.clone();
+                on_change(keep);
+                caret_to_end(button);
             }
         });
     }
-    {
-        let state = state.clone();
-        let on_change = on_change.clone();
-        let new_file_btn = new_file_btn.clone();
-        let choose_file_btn = choose_file_btn.clone();
-        let save_as_btn = save_as_btn.clone();
-        let search_entry = sidebar_widgets.search_entry.clone();
-        let save_button = detail_widgets.save_button.clone();
-        let key_controller = gtk4::EventControllerKey::new();
-        key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        key_controller.connect_key_pressed(move |_, keyval, _, modifiers| {
-            let ctrl = modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
-            let shift = modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
-            if ctrl && !shift && keyval == gtk4::gdk::Key::z {
-                if state::undo(&state) {
-                    on_change(None);
-                }
-                return glib::Propagation::Stop;
-            }
-            if ctrl && shift && keyval == gtk4::gdk::Key::Z {
-                if state::redo(&state) {
-                    on_change(None);
-                }
-                return glib::Propagation::Stop;
-            }
-            if ctrl && !shift && keyval == gtk4::gdk::Key::n {
-                new_file_btn.emit_clicked();
-                return glib::Propagation::Stop;
-            }
-            if ctrl && !shift && keyval == gtk4::gdk::Key::o {
-                choose_file_btn.emit_clicked();
-                return glib::Propagation::Stop;
-            }
-            if ctrl && shift && keyval == gtk4::gdk::Key::S {
-                save_as_btn.emit_clicked();
-                return glib::Propagation::Stop;
-            }
-            if ctrl && !shift && keyval == gtk4::gdk::Key::s {
-                save_button.emit_clicked();
-                return glib::Propagation::Stop;
-            }
-            if ctrl && !shift && keyval == gtk4::gdk::Key::f {
-                search_entry.grab_focus();
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        window.add_controller(key_controller);
-    }
-
     // ── Filter/search changes: refresh the view without touching disk ──
     let refresh_view: Rc<dyn Fn()> = Rc::new({
         let state = state.clone();
@@ -889,17 +884,199 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         detail_widgets
             .save_button
             .clone()
-            .connect_clicked(move |_| commit_edit(true));
+            .connect_clicked(move |_| {
+                commit_edit(Commit::Explicit);
+            });
     }
 
-    // ── Header menu actions ──────────────────────────────────────────
+    // ── Raw YAML pane ────────────────────────────────────────────────
+    // Switching to it commits the form first and shows the stored entry, so
+    // the YAML is never a stale copy from when the entry was opened. Switching
+    // back applies the YAML; if it doesn't parse, the pane stays open with the
+    // reason in a toast instead of the edit quietly disappearing.
+    {
+        let state = state.clone();
+        let detail_widgets = detail_widgets.clone();
+        let commit_edit = commit_edit.clone();
+        let autosave_generation = autosave_generation.clone();
+        let suppress_autosave = suppress_autosave.clone();
+        let reverting = Rc::new(Cell::new(false));
+        detail_widgets
+            .raw_toggle
+            .clone()
+            .connect_toggled(move |btn| {
+                if reverting.get() {
+                    return;
+                }
+                autosave_generation.set(autosave_generation.get() + 1);
+                let entering = btn.is_active();
+                let ok = commit_edit(if entering {
+                    Commit::FromForm
+                } else {
+                    Commit::FromRaw
+                });
+                if !ok && !entering {
+                    reverting.set(true);
+                    btn.set_active(true);
+                    reverting.set(false);
+                    return;
+                }
+                let entry = {
+                    let s = state.borrow();
+                    let key = s.selected_key.clone();
+                    s.entries
+                        .iter()
+                        .find(|e| Some(&e.key) == key.as_ref())
+                        .cloned()
+                };
+                let Some(entry) = entry else {
+                    return;
+                };
+                let was_suppressed = suppress_autosave.replace(true);
+                if entering {
+                    detail::set_raw_from_entry(&detail_widgets, &entry);
+                } else {
+                    let autogen = detail_widgets.key_autogen_active.get();
+                    detail::load_entry(&detail_widgets, &entry, autogen);
+                }
+                suppress_autosave.set(was_suppressed);
+            });
+    }
+
+    // ── Entry actions and shortcuts ──────────────────────────────────
+    // Every shortcut is an action with an accelerator, so the menu shows it,
+    // the Keyboard Shortcuts window lists it, and nothing has to intercept
+    // raw key presses ahead of the focused widget.
+    {
+        let action_target = window.clone();
+        // The window's accelerators run before the focused widget sees the
+        // key, so Ctrl+Z means "undo the last change to the file" everywhere,
+        // except while typing in the raw YAML view, where it undoes typing.
+        let undo_button = undo_button.clone();
+        let detail_for_undo = detail_widgets.clone();
+        add_window_action(&action_target, "undo", move || {
+            if let Some(buffer) = detail::focused_raw_buffer(&detail_for_undo) {
+                if buffer.can_undo() {
+                    buffer.undo();
+                }
+                return;
+            }
+            if undo_button.is_sensitive() {
+                undo_button.emit_clicked();
+            }
+        });
+        let redo_button = redo_button.clone();
+        let detail_for_redo = detail_widgets.clone();
+        add_window_action(&action_target, "redo", move || {
+            if let Some(buffer) = detail::focused_raw_buffer(&detail_for_redo) {
+                if buffer.can_redo() {
+                    buffer.redo();
+                }
+                return;
+            }
+            if redo_button.is_sensitive() {
+                redo_button.emit_clicked();
+            }
+        });
+        let save_button = detail_widgets.save_button.clone();
+        let commit_edit_for_save = commit_edit.clone();
+        let detail_for_save = detail_widgets.clone();
+        add_window_action(&action_target, "save", move || {
+            if detail::is_raw_active(&detail_for_save) {
+                save_button.emit_clicked();
+            } else {
+                commit_edit_for_save(Commit::Explicit);
+            }
+        });
+        let search_entry = sidebar_widgets.search_entry.clone();
+        let sidebar_toggle_for_search = sidebar_toggle.clone();
+        add_window_action(&action_target, "search", move || {
+            sidebar_toggle_for_search.set_active(true);
+            search_entry.grab_focus();
+        });
+        let sidebar_toggle_for_action = sidebar_toggle.clone();
+        add_window_action(&action_target, "toggle-sidebar", move || {
+            sidebar_toggle_for_action.set_active(!sidebar_toggle_for_action.is_active());
+        });
+        let add_button = sidebar_widgets.add_button.clone();
+        add_window_action(&action_target, "add-entry", move || {
+            add_button.emit_clicked();
+        });
+        let sidebar_for_clear = sidebar_widgets.clone();
+        let refresh_view_for_clear = refresh_view.clone();
+        add_window_action(&action_target, "clear-filters", move || {
+            sidebar_for_clear.search_entry.set_text("");
+            sidebar_for_clear.category_filter.set_selected(0);
+            sidebar::clear_tag_filter_selection(&sidebar_for_clear);
+            refresh_view_for_clear();
+            sidebar_for_clear.search_entry.grab_focus();
+        });
+        let state_for_dup = state.clone();
+        let on_change_for_dup = on_change.clone();
+        let flush_for_dup = flush_autosave.clone();
+        add_window_action(&action_target, "duplicate-entry", move || {
+            flush_for_dup();
+            let key = state_for_dup.borrow().selected_key.clone();
+            if let Some(key) = key {
+                sidebar::duplicate_entry(&state_for_dup, &key, &on_change_for_dup);
+            }
+        });
+        let state_for_delete = state.clone();
+        let on_change_for_delete = on_change.clone();
+        let window_for_delete = window.clone();
+        let flush_for_delete = flush_autosave.clone();
+        add_window_action(&action_target, "delete-entry", move || {
+            flush_for_delete();
+            let key = state_for_delete.borrow().selected_key.clone();
+            if let Some(key) = key {
+                sidebar::confirm_delete(
+                    &window_for_delete,
+                    &state_for_delete,
+                    &key,
+                    &on_change_for_delete,
+                );
+            }
+        });
+    }
+    for (action, accels) in [
+        ("win.undo", &["<Control>z"][..]),
+        ("win.redo", &["<Control><Shift>z"][..]),
+        ("win.save", &["<Control>s"][..]),
+        ("win.search", &["<Control>f"][..]),
+        ("win.toggle-sidebar", &["F9"][..]),
+        ("win.add-entry", &["<Control>e"][..]),
+        ("win.duplicate-entry", &["<Control>d"][..]),
+        ("win.new-file", &["<Control>n"][..]),
+        ("win.open", &["<Control>o"][..]),
+        ("win.save-as", &["<Control><Shift>s"][..]),
+        ("win.preferences", &["<Control>comma"][..]),
+        ("win.show-help-overlay", &["<Control>question"][..]),
+    ] {
+        app.set_accels_for_action(action, accels);
+    }
+    window.set_help_overlay(Some(&shortcuts_window()));
+
+    // Delete on a selected row asks to delete it, like a file manager.
+    {
+        let keys = gtk4::EventControllerKey::new();
+        let action_target = window.clone();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            if key == gtk4::gdk::Key::Delete && mods.is_empty() {
+                let _ = WidgetExt::activate_action(&action_target, "win.delete-entry", None);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        sidebar_widgets.list_box.add_controller(keys);
+    }
+
+    // ── Menu actions ─────────────────────────────────────────────────
+    let action_target = window.clone();
     {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        manage_tags_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "manage-tags", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -911,9 +1088,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        import_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "import-bibtex", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -924,9 +1099,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let window = window.clone();
         let state = state.clone();
-        let popover = menu_popover.clone();
-        profiles_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "profiles", move || {
             profiles::show(&window, &state);
         });
     }
@@ -934,9 +1107,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        history_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "history", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -947,11 +1118,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let window = window.clone();
         let state = state.clone();
-        let popover = menu_popover.clone();
         let sidebar_widgets = sidebar_widgets.clone();
         let refresh_view = refresh_view.clone();
-        health_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "health", move || {
             // Jumping to a flagged entry has to clear the filters first, or
             // the row it wants to select may not be in the list at all.
             let select_entry: Rc<dyn Fn(String)> = Rc::new({
@@ -972,9 +1141,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        new_file_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "new-file", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -986,9 +1153,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        choose_file_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "open", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -1000,9 +1165,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        save_as_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "save-as", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -1014,9 +1177,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let window = window.clone();
         let state = state.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        preferences_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "preferences", move || {
             let cb = on_change_cell
                 .borrow()
                 .clone()
@@ -1026,9 +1187,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     }
     {
         let window = window.clone();
-        let popover = menu_popover.clone();
-        field_guide_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "field-guide", move || {
             field_guide::show(&window, false);
         });
     }
@@ -1036,9 +1195,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let state = state.clone();
         let toast_overlay = toast_overlay.clone();
         let on_change_cell = on_change_cell.clone();
-        let popover = menu_popover.clone();
-        reload_btn.connect_clicked(move |_| {
-            popover.popdown();
+        add_window_action(&action_target, "reload", move || {
             match state::reload(&state) {
                 Ok(()) => {
                     let cb = on_change_cell
@@ -1103,28 +1260,79 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     window
 }
 
-fn make_menu_item(label: &str, shortcut: Option<&str>) -> gtk4::Button {
-    let btn = gtk4::Button::new();
-    btn.add_css_class("flat");
+/// Adds a parameterless `win.<name>` action that runs `f`.
+fn add_window_action(window: &adw::ApplicationWindow, name: &str, f: impl Fn() + 'static) {
+    let action = gtk4::gio::SimpleAction::new(name, None);
+    action.connect_activate(move |_, _| f());
+    window.add_action(&action);
+}
 
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    row.set_margin_start(4);
-    row.set_margin_end(6);
+/// The Keyboard Shortcuts window (Ctrl+?), listing every accelerator above.
+fn shortcuts_window() -> gtk4::ShortcutsWindow {
+    const UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkShortcutsWindow" id="shortcuts">
+    <property name="modal">1</property>
+    <child>
+      <object class="GtkShortcutsSection">
+        <property name="section-name">shortcuts</property>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">Entries</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Add Entry</property><property name="accelerator">&lt;Control&gt;e</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Duplicate Entry</property><property name="accelerator">&lt;Control&gt;d</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Delete Selected Entry</property><property name="accelerator">Delete</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Search</property><property name="accelerator">&lt;Control&gt;f</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Undo</property><property name="accelerator">&lt;Control&gt;z</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Redo</property><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;z</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">Editing</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Next Bullet</property><property name="accelerator">Return</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Move Bullet Up</property><property name="accelerator">&lt;Alt&gt;Up</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Move Bullet Down</property><property name="accelerator">&lt;Alt&gt;Down</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Save Now, or Apply Raw YAML</property><property name="accelerator">&lt;Control&gt;s</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">Files</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title">New File</property><property name="accelerator">&lt;Control&gt;n</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Open</property><property name="accelerator">&lt;Control&gt;o</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Save As</property><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;s</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">Window</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Show or Hide Sidebar</property><property name="accelerator">F9</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Main Menu</property><property name="accelerator">F10</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Preferences</property><property name="accelerator">&lt;Control&gt;comma</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Keyboard Shortcuts</property><property name="accelerator">&lt;Control&gt;question</property></object></child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>"#;
+    gtk4::Builder::from_string(UI)
+        .object("shortcuts")
+        .expect("shortcuts window is defined in the UI string")
+}
 
-    let name_lbl = gtk4::Label::new(Some(label));
-    name_lbl.set_halign(gtk4::Align::Start);
-    name_lbl.set_hexpand(true);
-    row.append(&name_lbl);
-
-    if let Some(sc) = shortcut {
-        let sc_lbl = gtk4::Label::new(Some(sc));
-        sc_lbl.set_halign(gtk4::Align::End);
-        sc_lbl.add_css_class("dim-label");
-        sc_lbl.add_css_class("caption");
-        sc_lbl.set_margin_start(16);
-        row.append(&sc_lbl);
+/// After Undo or Redo reloads the form, the field being typed in would
+/// otherwise put its cursor back at the start, so the next keystroke lands
+/// in front of the text.
+fn caret_to_end(widget: &impl IsA<gtk4::Widget>) {
+    let Some(window) = widget.root().and_downcast::<gtk4::Window>() else {
+        return;
+    };
+    let Some(focus) = gtk4::prelude::GtkWindowExt::focus(&window) else {
+        return;
+    };
+    if let Some(editable) = focus.dynamic_cast_ref::<gtk4::Editable>() {
+        editable.set_position(-1);
     }
-
-    btn.set_child(Some(&row));
-    btn
 }
