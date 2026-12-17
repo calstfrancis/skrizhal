@@ -129,7 +129,11 @@ pub fn parse_warnings_summary(warnings: &[(String, String)]) -> Option<String> {
     Some(format!(
         "{} {} couldn't be read and {} left untouched on disk: {}",
         warnings.len(),
-        if warnings.len() == 1 { "entry" } else { "entries" },
+        if warnings.len() == 1 {
+            "entry"
+        } else {
+            "entries"
+        },
         if warnings.len() == 1 { "was" } else { "were" },
         keys.join(", "),
     ))

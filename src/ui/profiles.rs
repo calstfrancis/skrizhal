@@ -169,7 +169,9 @@ pub fn show(parent: &adw::ApplicationWindow, state: &SharedState) {
             profile_dropdown.set_selected(index as u32);
 
             let details = adw::PreferencesGroup::builder().title("Profile").build();
-            let name_row = adw::EntryRow::builder().title("Name (used in Typst)").build();
+            let name_row = adw::EntryRow::builder()
+                .title("Name (used in Typst)")
+                .build();
             name_row.set_text(&profiles.borrow()[index].name);
             let label_row = adw::EntryRow::builder().title("Label").build();
             label_row.set_text(&profiles.borrow()[index].label);
@@ -207,8 +209,7 @@ pub fn show(parent: &adw::ApplicationWindow, state: &SharedState) {
 
                 let heading_row = adw::EntryRow::builder().title("Heading").build();
                 heading_row.set_text(&section.heading);
-                let categories_row =
-                    list_row("Categories", "any category", &section.categories);
+                let categories_row = list_row("Categories", "any category", &section.categories);
                 let tags_row = list_row("Tags", "any tag", &section.tags);
                 let include_row =
                     list_row("Always include (keys)", "entry-key, …", &section.include);

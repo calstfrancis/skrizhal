@@ -449,7 +449,14 @@ pub fn build() -> DetailWidgets {
     let tags_warning = field_warning_icon();
     tags_row.add_suffix(&tags_warning);
 
-    for row in [&key_row, &category_row, &title_row, &org_row, &location_row, &tags_row] {
+    for row in [
+        &key_row,
+        &category_row,
+        &title_row,
+        &org_row,
+        &location_row,
+        &tags_row,
+    ] {
         select_all_on_focus(row);
     }
 
@@ -659,7 +666,8 @@ pub fn show_empty(widgets: &DetailWidgets) {
 
 fn text_of(view: &impl IsA<gtk4::TextView>) -> String {
     let buf = view.as_ref().buffer();
-    buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string()
+    buf.text(&buf.start_iter(), &buf.end_iter(), false)
+        .to_string()
 }
 
 fn set_text_of(view: &impl IsA<gtk4::TextView>, text: &str) {
@@ -680,12 +688,24 @@ pub fn load_entry(widgets: &DetailWidgets, entry: &CvEntry, is_new: bool) {
 
     widgets.category_row.set_text(&entry.category);
     widgets.title_row.set_text(&entry.title);
-    widgets.org_row.set_text(entry.organization.as_deref().unwrap_or(""));
-    widgets.location_row.set_text(entry.location.as_deref().unwrap_or(""));
+    widgets
+        .org_row
+        .set_text(entry.organization.as_deref().unwrap_or(""));
+    widgets
+        .location_row
+        .set_text(entry.location.as_deref().unwrap_or(""));
 
     let (mode, start, end) = skrizhal_core::split_date_string(entry.date.as_deref().unwrap_or(""));
-    widgets.date_mode_dropdown.set_selected(date_mode_index(mode));
-    widgets.start_date_row.set_title(if mode == DateMode::Single { "Date" } else { "Start Date" });
+    widgets
+        .date_mode_dropdown
+        .set_selected(date_mode_index(mode));
+    widgets
+        .start_date_row
+        .set_title(if mode == DateMode::Single {
+            "Date"
+        } else {
+            "Start Date"
+        });
     widgets.start_date_row.set_text(&start);
     widgets.end_date_row.set_text(&end);
     widgets.end_date_row.set_visible(mode == DateMode::Range);
@@ -875,7 +895,11 @@ pub fn regenerate_key_if_autogen(
     } else {
         slugify(&format!("{org} {title}"))
     };
-    let base = if base.is_empty() { "entry".to_string() } else { base };
+    let base = if base.is_empty() {
+        "entry".to_string()
+    } else {
+        base
+    };
     let others: Vec<CvEntry> = existing
         .iter()
         .filter(|e| Some(e.key.as_str()) != original_key)
@@ -898,7 +922,11 @@ pub fn mark_key_dirty_if_user_edit(widgets: &DetailWidgets) {
     widgets.key_autogen_active.set(false);
 }
 
-pub fn key_is_valid(widgets: &DetailWidgets, existing: &[CvEntry], original_key: Option<&str>) -> bool {
+pub fn key_is_valid(
+    widgets: &DetailWidgets,
+    existing: &[CvEntry],
+    original_key: Option<&str>,
+) -> bool {
     let key = widgets.key_row.text();
     let key = key.trim();
     if key.is_empty() {
@@ -911,7 +939,11 @@ pub fn key_is_valid(widgets: &DetailWidgets, existing: &[CvEntry], original_key:
 
 /// Live visual feedback for an empty/duplicate key — doesn't block typing,
 /// but makes it obvious before Save (which hard-rejects it) ever runs.
-pub fn update_key_error_state(widgets: &DetailWidgets, existing: &[CvEntry], original_key: Option<&str>) {
+pub fn update_key_error_state(
+    widgets: &DetailWidgets,
+    existing: &[CvEntry],
+    original_key: Option<&str>,
+) {
     if key_is_valid(widgets, existing, original_key) {
         widgets.key_row.remove_css_class("error");
     } else {

@@ -114,7 +114,10 @@ fn parse_records(text: &str) -> Vec<BibRecord> {
         while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
             i += 1;
         }
-        let kind: String = chars[kind_start..i].iter().collect::<String>().to_lowercase();
+        let kind: String = chars[kind_start..i]
+            .iter()
+            .collect::<String>()
+            .to_lowercase();
         while i < chars.len() && chars[i].is_whitespace() {
             i += 1;
         }
@@ -134,7 +137,11 @@ fn parse_records(text: &str) -> Vec<BibRecord> {
         while i < chars.len() && chars[i] != ',' && chars[i] != '}' {
             i += 1;
         }
-        let key: String = chars[key_start..i].iter().collect::<String>().trim().to_string();
+        let key: String = chars[key_start..i]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string();
         let mut fields = BTreeMap::new();
 
         while i < chars.len() && chars[i] != '}' {
@@ -180,7 +187,9 @@ fn record_to_entry(record: &BibRecord, taken: &[CvEntry]) -> CvEntry {
     let mut extra: BTreeMap<String, serde_yaml_ng::Value> = BTreeMap::new();
     // `venue` is what the category registry recommends for Publication and
     // Presentation; BibTeX spreads the same idea across three field names.
-    if let Some(venue) = field("journal").or_else(|| field("booktitle")).or_else(|| field("series"))
+    if let Some(venue) = field("journal")
+        .or_else(|| field("booktitle"))
+        .or_else(|| field("series"))
     {
         extra.insert("venue".into(), serde_yaml_ng::Value::String(venue));
     }
@@ -224,7 +233,9 @@ fn record_to_entry(record: &BibRecord, taken: &[CvEntry]) -> CvEntry {
         key: unique_key(&base, taken),
         category: category_for(&record.kind).to_string(),
         title,
-        organization: field("publisher").or_else(|| field("school")).or_else(|| field("institution")),
+        organization: field("publisher")
+            .or_else(|| field("school"))
+            .or_else(|| field("institution")),
         location: field("address"),
         date: field("year"),
         order: None,
@@ -323,7 +334,10 @@ mod tests {
     #[test]
     fn thesis_school_becomes_organization() {
         let entries = parse_bibtex(SAMPLE, &[]);
-        assert_eq!(entries[2].organization.as_deref(), Some("Example University"));
+        assert_eq!(
+            entries[2].organization.as_deref(),
+            Some("Example University")
+        );
     }
 
     #[test]

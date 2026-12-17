@@ -330,7 +330,11 @@ mdiv-2024:
     #[test]
     fn parse_common_fields() {
         let outcome = parse_str(SAMPLE).unwrap();
-        let e = outcome.entries.iter().find(|e| e.key == "hope-united-2025").unwrap();
+        let e = outcome
+            .entries
+            .iter()
+            .find(|e| e.key == "hope-united-2025")
+            .unwrap();
         assert_eq!(e.category, "Ministry Position");
         assert_eq!(e.title, "Student Minister");
         assert_eq!(e.organization.as_deref(), Some("Hope United Church"));
@@ -343,11 +347,12 @@ mdiv-2024:
     #[test]
     fn parse_extra_category_specific_fields() {
         let outcome = parse_str(SAMPLE).unwrap();
-        let e = outcome.entries.iter().find(|e| e.key == "mdiv-2024").unwrap();
-        assert_eq!(
-            e.extra.get("degree").and_then(|v| v.as_str()),
-            Some("MDiv")
-        );
+        let e = outcome
+            .entries
+            .iter()
+            .find(|e| e.key == "mdiv-2024")
+            .unwrap();
+        assert_eq!(e.extra.get("degree").and_then(|v| v.as_str()), Some("MDiv"));
         assert_eq!(
             e.extra.get("field-of-study").and_then(|v| v.as_str()),
             Some("Divinity")
@@ -363,7 +368,10 @@ solo:
   description: A single-line description
 "#;
         let outcome = parse_str(yaml).unwrap();
-        assert_eq!(outcome.entries[0].description, vec!["A single-line description"]);
+        assert_eq!(
+            outcome.entries[0].description,
+            vec!["A single-line description"]
+        );
     }
 
     #[test]
@@ -382,7 +390,11 @@ dated:
   date: 2020
 "#;
         let outcome = parse_str(yaml).unwrap();
-        assert!(outcome.failed.is_empty(), "should not have failed: {:?}", outcome.failed);
+        assert!(
+            outcome.failed.is_empty(),
+            "should not have failed: {:?}",
+            outcome.failed
+        );
         assert_eq!(outcome.entries[0].date.as_deref(), Some("2020"));
     }
 
@@ -428,7 +440,8 @@ bad-entry:
   organization: Missing category and title
 "#;
         let outcome = parse_str(yaml).unwrap();
-        let saved = to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
+        let saved =
+            to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
         let reparsed = parse_str(&saved).unwrap();
         assert_eq!(reparsed.entries.len(), 1);
         assert_eq!(reparsed.failed.len(), 1);
@@ -438,11 +451,20 @@ bad-entry:
     #[test]
     fn round_trip_preserves_fields() {
         let outcome = parse_str(SAMPLE).unwrap();
-        let yaml = to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
+        let yaml =
+            to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
         let reparsed = parse_str(&yaml).unwrap();
         assert_eq!(outcome.entries.len(), reparsed.entries.len());
-        let orig = outcome.entries.iter().find(|e| e.key == "hope-united-2025").unwrap();
-        let again = reparsed.entries.iter().find(|e| e.key == "hope-united-2025").unwrap();
+        let orig = outcome
+            .entries
+            .iter()
+            .find(|e| e.key == "hope-united-2025")
+            .unwrap();
+        let again = reparsed
+            .entries
+            .iter()
+            .find(|e| e.key == "hope-united-2025")
+            .unwrap();
         assert_eq!(orig, again);
     }
 
@@ -455,7 +477,13 @@ bad-entry:
         assert_eq!(outcome.entries.len(), 2);
 
         let out_path = dir.path().join("out.yaml");
-        save_file(&out_path, &outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
+        save_file(
+            &out_path,
+            &outcome.entries,
+            &outcome.raw_failed,
+            &outcome.profiles,
+        )
+        .unwrap();
         let reloaded = load_file(&out_path).unwrap();
         assert_eq!(reloaded.entries.len(), 2);
     }
@@ -481,9 +509,13 @@ _profiles:
         assert_eq!(outcome.profiles[0].name, "academic");
         assert_eq!(outcome.profiles[0].label, "Academic CV");
         assert_eq!(outcome.profiles[0].sections[0].heading, "Work");
-        assert_eq!(outcome.profiles[0].sections[0].exclude, vec!["some-other-job"]);
+        assert_eq!(
+            outcome.profiles[0].sections[0].exclude,
+            vec!["some-other-job"]
+        );
 
-        let saved = to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
+        let saved =
+            to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
         let reparsed = parse_str(&saved).unwrap();
         assert_eq!(reparsed.profiles, outcome.profiles);
         assert_eq!(reparsed.entries, outcome.entries);
@@ -503,9 +535,13 @@ _something_from_the_future:
 "#;
         let outcome = parse_str(yaml).unwrap();
         assert_eq!(outcome.entries.len(), 1);
-        assert!(outcome.failed.is_empty(), "reserved keys are not parse failures");
+        assert!(
+            outcome.failed.is_empty(),
+            "reserved keys are not parse failures"
+        );
 
-        let saved = to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
+        let saved =
+            to_yaml_string(&outcome.entries, &outcome.raw_failed, &outcome.profiles).unwrap();
         assert!(saved.contains("_something_from_the_future"));
         assert!(saved.contains("whatever"));
     }
@@ -525,7 +561,8 @@ _something_from_the_future:
     /// file rather than leaving a stale copy behind.
     #[test]
     fn saving_with_no_profiles_drops_the_reserved_key() {
-        let yaml = "a-job:\n  category: Employment\n  title: A Job\n_profiles:\n  p:\n    sections: []\n";
+        let yaml =
+            "a-job:\n  category: Employment\n  title: A Job\n_profiles:\n  p:\n    sections: []\n";
         let outcome = parse_str(yaml).unwrap();
         assert_eq!(outcome.profiles.len(), 1);
         let saved = to_yaml_string(&outcome.entries, &outcome.raw_failed, &[]).unwrap();
@@ -553,7 +590,11 @@ _something_from_the_future:
     #[test]
     fn duplicate_with_key_copies_fields_under_new_key() {
         let outcome = parse_str(SAMPLE).unwrap();
-        let orig = outcome.entries.iter().find(|e| e.key == "mdiv-2024").unwrap();
+        let orig = outcome
+            .entries
+            .iter()
+            .find(|e| e.key == "mdiv-2024")
+            .unwrap();
         let dup = orig.duplicate_with_key("mdiv-2024-copy".into());
         assert_eq!(dup.key, "mdiv-2024-copy");
         assert_eq!(dup.title, orig.title);

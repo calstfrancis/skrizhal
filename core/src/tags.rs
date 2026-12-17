@@ -8,7 +8,10 @@ pub fn all_tags_with_counts(entries: &[CvEntry]) -> Vec<(String, usize)> {
             *counts.entry(tag.as_str()).or_insert(0) += 1;
         }
     }
-    counts.into_iter().map(|(t, c)| (t.to_string(), c)).collect()
+    counts
+        .into_iter()
+        .map(|(t, c)| (t.to_string(), c))
+        .collect()
 }
 
 /// Renames `old` to `new` across every entry's tag list, deduplicating so

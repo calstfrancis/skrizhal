@@ -9,7 +9,7 @@ pub mod sort;
 pub mod tags;
 pub mod validate;
 
-pub use date::{join_date_string, split_date_string, sort_entries_by_date_desc, DateMode};
+pub use date::{join_date_string, sort_entries_by_date_desc, split_date_string, DateMode};
 pub use entry::{
     load_file, parse_str, save_file, slugify, to_yaml_string, unique_key, CvEntry, LoadError,
     ParseOutcome, SaveError,

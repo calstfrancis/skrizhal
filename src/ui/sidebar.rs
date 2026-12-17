@@ -43,7 +43,11 @@ pub fn build(window: &adw::ApplicationWindow) -> SidebarWidgets {
 
     let filter_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let mut category_strings = vec![ALL_CATEGORIES.to_string()];
-    category_strings.extend(skrizhal_core::CATEGORY_REGISTRY.iter().map(|c| c.name.to_string()));
+    category_strings.extend(
+        skrizhal_core::CATEGORY_REGISTRY
+            .iter()
+            .map(|c| c.name.to_string()),
+    );
     let category_refs: Vec<&str> = category_strings.iter().map(|s| s.as_str()).collect();
     let category_filter = gtk4::DropDown::from_strings(&category_refs);
     category_filter.set_hexpand(true);
@@ -129,7 +133,10 @@ pub fn refresh_tag_filter_options(
 ) {
     let tags = skrizhal_core::all_tags_with_counts(&state.borrow().entries);
     let tag_names: BTreeSet<String> = tags.iter().map(|(t, _)| t.clone()).collect();
-    widgets.selected_tags.borrow_mut().retain(|t| tag_names.contains(t));
+    widgets
+        .selected_tags
+        .borrow_mut()
+        .retain(|t| tag_names.contains(t));
 
     while let Some(child) = widgets.tag_filter_popover_box.first_child() {
         widgets.tag_filter_popover_box.remove(&child);
@@ -281,7 +288,10 @@ pub fn refresh_list(widgets: &SidebarWidgets, state: &SharedState, on_change: &C
                 Some(s.search.as_str())
             },
         };
-        filter_entries(&s.entries, &opts).into_iter().cloned().collect()
+        filter_entries(&s.entries, &opts)
+            .into_iter()
+            .cloned()
+            .collect()
     };
     sort_entries(&mut matches, sort_mode);
 

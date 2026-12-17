@@ -233,10 +233,15 @@ mod tests {
         ];
         let found = analyze(&entries);
         let flagged = found.iter().find_map(|f| match f {
-            Finding::SuspiciousTag { tag, similar_to, .. } => Some((tag.clone(), similar_to.clone())),
+            Finding::SuspiciousTag {
+                tag, similar_to, ..
+            } => Some((tag.clone(), similar_to.clone())),
             _ => None,
         });
-        assert_eq!(flagged, Some(("minstry".to_string(), "ministry".to_string())));
+        assert_eq!(
+            flagged,
+            Some(("minstry".to_string(), "ministry".to_string()))
+        );
     }
 
     #[test]

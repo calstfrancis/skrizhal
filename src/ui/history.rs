@@ -9,10 +9,7 @@ use crate::git_backup;
 /// history reads as "what the file said on this day", which is the actual
 /// question being asked of it ("what did my CV say when I applied there?").
 pub fn snapshot_message() -> String {
-    format!(
-        "Skrizhal snapshot {}",
-        chrono_like_timestamp()
-    )
+    format!("Skrizhal snapshot {}", chrono_like_timestamp())
 }
 
 /// A `YYYY-MM-DD HH:MM` stamp without pulling in a date library for one
@@ -47,11 +44,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-pub fn show(
-    parent: &adw::ApplicationWindow,
-    state: &SharedState,
-    on_change: &ChangeCallback,
-) {
+pub fn show(parent: &adw::ApplicationWindow, state: &SharedState, on_change: &ChangeCallback) {
     let path = state.borrow().data_path.clone();
 
     let window = adw::Window::builder()
@@ -130,9 +123,7 @@ pub fn show(
                 match git_backup::commit(&path, &snapshot_message()) {
                     Ok(Some(_)) => window.close(),
                     Ok(None) => toasts.add_toast(adw::Toast::new("Nothing to commit.")),
-                    Err(err) => {
-                        toasts.add_toast(adw::Toast::new(&format!("Commit failed: {err}")))
-                    }
+                    Err(err) => toasts.add_toast(adw::Toast::new(&format!("Commit failed: {err}"))),
                 }
             });
         }
@@ -152,7 +143,11 @@ pub fn show(
                 for commit in commits {
                     let row = adw::ActionRow::builder()
                         .title(&commit.subject)
-                        .subtitle(format!("{} · {}", commit.date, &commit.hash[..7.min(commit.hash.len())]))
+                        .subtitle(format!(
+                            "{} · {}",
+                            commit.date,
+                            &commit.hash[..7.min(commit.hash.len())]
+                        ))
                         .build();
                     let restore = gtk4::Button::builder()
                         .label("Restore")
@@ -180,8 +175,10 @@ pub fn show(
                         );
                         dialog.add_response("cancel", "Cancel");
                         dialog.add_response("restore", "Restore");
-                        dialog
-                            .set_response_appearance("restore", adw::ResponseAppearance::Destructive);
+                        dialog.set_response_appearance(
+                            "restore",
+                            adw::ResponseAppearance::Destructive,
+                        );
                         dialog.set_default_response(Some("cancel"));
                         dialog.set_close_response("cancel");
 

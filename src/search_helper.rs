@@ -30,7 +30,8 @@ fn hits(query: &[String]) -> Result<Vec<serde_json::Value>, String> {
     if !path.exists() {
         return Err("Skrizhal has no CV file yet.".to_string());
     }
-    let outcome = load_file(&path).map_err(|_| "Skrizhal could not read its CV file.".to_string())?;
+    let outcome =
+        load_file(&path).map_err(|_| "Skrizhal could not read its CV file.".to_string())?;
     Ok(matching(outcome.entries, query)
         .into_iter()
         .take(LIMIT)

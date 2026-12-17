@@ -152,7 +152,10 @@ pub fn show(window: &adw::ApplicationWindow) {
     // ever resized wider than that — matches the house convention (see
     // root CLAUDE.md's UI design standard) rather than letting text
     // stretch edge-to-edge.
-    let clamp = adw::Clamp::builder().maximum_size(640).child(&label).build();
+    let clamp = adw::Clamp::builder()
+        .maximum_size(640)
+        .child(&label)
+        .build();
     scrolled.set_child(Some(&clamp));
 
     toolbar_view.set_content(Some(&scrolled));

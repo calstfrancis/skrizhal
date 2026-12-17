@@ -127,7 +127,11 @@ mod tests {
     fn split_closed_range() {
         assert_eq!(
             split_date_string("2025-09/2026-04"),
-            (DateMode::Range, "2025-09".to_string(), "2026-04".to_string())
+            (
+                DateMode::Range,
+                "2025-09".to_string(),
+                "2026-04".to_string()
+            )
         );
     }
 
@@ -141,7 +145,10 @@ mod tests {
 
     #[test]
     fn split_empty_is_single() {
-        assert_eq!(split_date_string(""), (DateMode::Single, String::new(), String::new()));
+        assert_eq!(
+            split_date_string(""),
+            (DateMode::Single, String::new(), String::new())
+        );
     }
 
     #[test]
@@ -164,7 +171,10 @@ mod tests {
 
     #[test]
     fn parses_year_month() {
-        assert_eq!(parse_date_range("2020-09"), (Some((2020, 9)), Some((2020, 9))));
+        assert_eq!(
+            parse_date_range("2020-09"),
+            (Some((2020, 9)), Some((2020, 9)))
+        );
     }
 
     #[test]

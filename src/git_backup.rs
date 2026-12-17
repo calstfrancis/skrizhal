@@ -65,7 +65,9 @@ pub fn init(file: &Path) -> Result<(), String> {
 /// resolve unless the file happens to sit at the root.
 fn repo_relative(file: &Path) -> Result<String, String> {
     let dir = parent_of(file)?;
-    let prefix = run(&dir, &["rev-parse", "--show-prefix"])?.trim().to_string();
+    let prefix = run(&dir, &["rev-parse", "--show-prefix"])?
+        .trim()
+        .to_string();
     let name = file
         .file_name()
         .ok_or_else(|| "Data file has no name.".to_string())?

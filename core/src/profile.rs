@@ -170,7 +170,10 @@ mod tests {
             categories: vec!["Employment".into()],
             ..Default::default()
         };
-        assert_eq!(keys(&resolve_section(&sample(), &section)), vec!["job-new", "job-old"]);
+        assert_eq!(
+            keys(&resolve_section(&sample(), &section)),
+            vec!["job-new", "job-old"]
+        );
     }
 
     #[test]
@@ -188,7 +191,10 @@ mod tests {
             tags: vec!["academic".into()],
             ..Default::default()
         };
-        assert_eq!(keys(&resolve_section(&sample(), &section)), vec!["degree", "award"]);
+        assert_eq!(
+            keys(&resolve_section(&sample(), &section)),
+            vec!["degree", "award"]
+        );
     }
 
     #[test]
@@ -208,7 +214,10 @@ mod tests {
             include: vec!["award".into()],
             ..Default::default()
         };
-        assert_eq!(keys(&resolve_section(&sample(), &section)), vec!["degree", "award"]);
+        assert_eq!(
+            keys(&resolve_section(&sample(), &section)),
+            vec!["degree", "award"]
+        );
     }
 
     #[test]

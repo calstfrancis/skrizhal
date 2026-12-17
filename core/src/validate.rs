@@ -12,8 +12,14 @@ pub enum Warning {
 
 fn field_present(entry: &CvEntry, field: &str) -> bool {
     match field {
-        "organization" => entry.organization.as_deref().is_some_and(|s| !s.trim().is_empty()),
-        "location" => entry.location.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        "organization" => entry
+            .organization
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty()),
+        "location" => entry
+            .location
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty()),
         "date" => entry.date.as_deref().is_some_and(|s| !s.trim().is_empty()),
         "description" => !entry.description.is_empty(),
         "tags" => !entry.tags.is_empty(),
@@ -65,11 +71,15 @@ pub fn find_duplicate_top_level_keys(yaml: &str) -> Vec<String> {
         if trimmed.starts_with('#') {
             continue;
         }
-        let Some(colon_idx) = trimmed.find(':') else { continue };
+        let Some(colon_idx) = trimmed.find(':') else {
+            continue;
+        };
         let key_part = trimmed[..colon_idx].trim();
         let is_valid_key = !key_part.is_empty()
             && key_part.chars().next().is_some_and(|c| c.is_alphanumeric())
-            && key_part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+            && key_part
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
         if !is_valid_key {
             continue;
         }
@@ -163,7 +173,10 @@ mdiv-2024:
         let warnings = validate_entries(&entries);
         assert!(!warnings.iter().any(|w| matches!(
             w,
-            Warning::MissingRecommendedField { field: "degree", .. }
+            Warning::MissingRecommendedField {
+                field: "degree",
+                ..
+            }
         )));
     }
 

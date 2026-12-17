@@ -63,7 +63,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     // Set before the change handler is connected (further down, next to the
     // other filter widgets) so restoring the saved mode isn't itself treated
     // as a user change worth persisting.
-    sidebar_widgets.sort_dropdown.set_selected(config.sort_mode.index());
+    sidebar_widgets
+        .sort_dropdown
+        .set_selected(config.sort_mode.index());
     let detail_widgets = detail::build();
     let toast_overlay = adw::ToastOverlay::new();
 
@@ -724,12 +726,14 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     }
     {
         let refresh_view = refresh_view.clone();
-        sidebar_widgets.sort_dropdown.connect_selected_notify(move |dd| {
-            refresh_view();
-            let mut c = Config::load();
-            c.sort_mode = SortMode::from_index(dd.selected());
-            let _ = c.save();
-        });
+        sidebar_widgets
+            .sort_dropdown
+            .connect_selected_notify(move |dd| {
+                refresh_view();
+                let mut c = Config::load();
+                c.sort_mode = SortMode::from_index(dd.selected());
+                let _ = c.save();
+            });
     }
 
     // ── Row selection drives the detail pane (single source of truth) ──
@@ -740,45 +744,47 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let flush_autosave = flush_autosave.clone();
         let suppress_autosave = suppress_autosave.clone();
         let undo_pushed_for = undo_pushed_for.clone();
-        sidebar_widgets.list_box.connect_row_selected(move |_, row| {
-            // Commit whatever the outgoing entry has in the form before the
-            // incoming one overwrites it. A no-op during list rebuilds, which
-            // hold the suppress guard.
-            flush_autosave();
-            match row {
-                Some(row) => {
-                    // Only a real (Some) selection consumes the flag — the
-                    // transient `row-selected(None)` that fires while
-                    // refresh_list clears the old rows must not eat it
-                    // before the actual new-row selection arrives.
-                    let is_new = next_selection_is_new.replace(false);
-                    let key = row.widget_name().to_string();
-                    let entry = state
-                        .borrow()
-                        .entries
-                        .iter()
-                        .find(|e| e.key == key)
-                        .cloned();
-                    state.borrow_mut().selected_key = Some(key);
-                    // A fresh entry starts a fresh undo snapshot.
-                    *undo_pushed_for.borrow_mut() = None;
-                    // Populating the form is a programmatic write, not a user
-                    // edit — it must not schedule an autosave of its own.
-                    let was_suppressed = suppress_autosave.replace(true);
-                    if let Some(entry) = entry {
-                        detail::load_entry(&detail_widgets, &entry, is_new);
-                    } else {
+        sidebar_widgets
+            .list_box
+            .connect_row_selected(move |_, row| {
+                // Commit whatever the outgoing entry has in the form before the
+                // incoming one overwrites it. A no-op during list rebuilds, which
+                // hold the suppress guard.
+                flush_autosave();
+                match row {
+                    Some(row) => {
+                        // Only a real (Some) selection consumes the flag — the
+                        // transient `row-selected(None)` that fires while
+                        // refresh_list clears the old rows must not eat it
+                        // before the actual new-row selection arrives.
+                        let is_new = next_selection_is_new.replace(false);
+                        let key = row.widget_name().to_string();
+                        let entry = state
+                            .borrow()
+                            .entries
+                            .iter()
+                            .find(|e| e.key == key)
+                            .cloned();
+                        state.borrow_mut().selected_key = Some(key);
+                        // A fresh entry starts a fresh undo snapshot.
+                        *undo_pushed_for.borrow_mut() = None;
+                        // Populating the form is a programmatic write, not a user
+                        // edit — it must not schedule an autosave of its own.
+                        let was_suppressed = suppress_autosave.replace(true);
+                        if let Some(entry) = entry {
+                            detail::load_entry(&detail_widgets, &entry, is_new);
+                        } else {
+                            detail::show_empty(&detail_widgets);
+                        }
+                        suppress_autosave.set(was_suppressed);
+                    }
+                    None => {
+                        state.borrow_mut().selected_key = None;
+                        *undo_pushed_for.borrow_mut() = None;
                         detail::show_empty(&detail_widgets);
                     }
-                    suppress_autosave.set(was_suppressed);
                 }
-                None => {
-                    state.borrow_mut().selected_key = None;
-                    *undo_pushed_for.borrow_mut() = None;
-                    detail::show_empty(&detail_widgets);
-                }
-            }
-        });
+            });
     }
 
     // ── Key auto-generation: Title/Organization edits regenerate Key while
@@ -838,31 +844,34 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let sidebar_widgets = sidebar_widgets.clone();
         let on_change_cell = on_change_cell.clone();
         let next_selection_is_new = next_selection_is_new.clone();
-        sidebar_widgets.add_button.clone().connect_clicked(move |_| {
-            state::push_undo(&state);
-            let seeded_category =
-                sidebar::current_filter_category(&sidebar_widgets).unwrap_or_default();
-            let seeded_tags = sidebar::current_filter_tags(&sidebar_widgets);
-            let new_key = {
-                let mut s = state.borrow_mut();
-                let key = skrizhal_core::unique_key("new-entry", &s.entries);
-                s.entries.push(CvEntry {
-                    key: key.clone(),
-                    category: seeded_category,
-                    tags: seeded_tags.into_iter().collect(),
-                    ..Default::default()
-                });
-                key
-            };
-            sidebar_widgets.search_entry.set_text("");
-            state.borrow_mut().search = String::new();
-            next_selection_is_new.set(true);
-            let cb = on_change_cell
-                .borrow()
-                .clone()
-                .expect("on_change_cell set before first use");
-            cb(Some(new_key));
-        });
+        sidebar_widgets
+            .add_button
+            .clone()
+            .connect_clicked(move |_| {
+                state::push_undo(&state);
+                let seeded_category =
+                    sidebar::current_filter_category(&sidebar_widgets).unwrap_or_default();
+                let seeded_tags = sidebar::current_filter_tags(&sidebar_widgets);
+                let new_key = {
+                    let mut s = state.borrow_mut();
+                    let key = skrizhal_core::unique_key("new-entry", &s.entries);
+                    s.entries.push(CvEntry {
+                        key: key.clone(),
+                        category: seeded_category,
+                        tags: seeded_tags.into_iter().collect(),
+                        ..Default::default()
+                    });
+                    key
+                };
+                sidebar_widgets.search_entry.set_text("");
+                state.borrow_mut().search = String::new();
+                next_selection_is_new.set(true);
+                let cb = on_change_cell
+                    .borrow()
+                    .clone()
+                    .expect("on_change_cell set before first use");
+                cb(Some(new_key));
+            });
     }
 
     {

@@ -82,7 +82,12 @@ mod tests {
         vec![
             entry("mdiv", "Education", "Master of Divinity", Some("2023/")),
             entry("bath", "Education", "Bachelor of Arts", Some("2015/2019")),
-            entry("minister", "Ministry Position", "Student Minister", Some("2025-09/2026-04")),
+            entry(
+                "minister",
+                "Ministry Position",
+                "Student Minister",
+                Some("2025-09/2026-04"),
+            ),
         ]
     }
 

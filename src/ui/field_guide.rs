@@ -36,7 +36,10 @@ const FIELDS: &[(&str, &str)] = &[
          a ministry-focused CV, an academic CV, or anything else, just by \
          filtering on different tags.",
     ),
-    ("Description", "Bullet points describing this entry, one per line."),
+    (
+        "Description",
+        "Bullet points describing this entry, one per line.",
+    ),
     (
         "Additional Fields",
         "Anything specific to this category that doesn't have its own field \
