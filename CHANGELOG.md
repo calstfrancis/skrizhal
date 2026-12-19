@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [0.7.0] "Steady Scroll" — 2026-12-19 — Easier with the keyboard and screen readers
 
 ### Changed
 

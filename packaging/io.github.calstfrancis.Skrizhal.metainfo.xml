@@ -47,6 +47,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.7.0" date="2026-12-19">
+      <description>
+        <p>0.7.0 "Steady Scroll" — Undo keeps your place, the main menu is a standard GNOME menu with Keyboard Shortcuts, the Raw YAML view no longer loses edits, the form is clearer, Enter starts the next bullet, every control has a name for screen readers, and an empty list explains itself.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-11-17">
       <description>
         <p>0.6.0 "Quiet Scroll" — Porog, the Fond suite launcher, can now show what is new in Skrizhal from the icon on its row. Nothing changes in Skrizhal itself.</p>
