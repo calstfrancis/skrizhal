@@ -47,6 +47,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.8.0" date="2026-12-28">
+      <description>
+        <p>0.8.0 "One Shelf" — Preferences can move your CV elements into your Fond folder, beside your other Fond work, which backs itself up to one private repository. The file is copied and checked, the old file and its history stay as they are, and Use Old File Again switches back. Snapshots there commit only your CV elements.</p>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-19">
       <description>
         <p>0.7.0 "Steady Scroll" — Undo keeps your place, the main menu is a standard GNOME menu with Keyboard Shortcuts, the Raw YAML view no longer loses edits, the form is clearer, Enter starts the next bullet, every control has a name for screen readers, and an empty list explains itself.</p>
