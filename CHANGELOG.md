@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Move into your Fond folder.** Once you have chosen a Fond name in Porog (menu, Your Fond), Preferences has a Fond Folder row that moves your CV elements into `Documents/fond-<name>/Skrizhal/cv-elements.yaml`, beside your other Fond work, which backs itself up to one private repository, `fond-<name>`. Skrizhal saves first, records a last snapshot in the old file's history, copies the file and checks it byte for byte, and only then switches. The old file and its history are not changed or deleted, and Use Old File Again switches back without deleting anything either.
+- In the Fond folder, snapshots commit only `cv-elements.yaml`, never another app's files, and wait their turn if another Fond app is backing up. File History and restoring an older version work as before.
+
 ## [0.7.0] "Steady Scroll" — 2026-12-19 — Easier with the keyboard and screen readers
 
 ### Changed

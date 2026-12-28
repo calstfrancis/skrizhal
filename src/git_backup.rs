@@ -56,8 +56,43 @@ pub fn is_repo(file: &Path) -> bool {
 
 pub fn init(file: &Path) -> Result<(), String> {
     let dir = parent_of(file)?;
+    if fond_folder_of(file).is_some() {
+        return Err("This file is in your Fond folder, which keeps its own history.".into());
+    }
     run(&dir, &["init"])?;
     Ok(())
+}
+
+/// Skrizhal's subfolder in the shared Fond folder (`Documents/fond-<name>/Skrizhal`).
+pub const FOND_APP: &str = "Skrizhal";
+
+/// The Fond folder holding the data file, when the file sits in its `Skrizhal` subfolder.
+/// There the Fond folder's own repository holds the file, beside the other Fond apps'
+/// folders, and commits go through fond-backup under its lock, one named file at a time.
+pub fn fond_folder_of(file: &Path) -> Option<fond_backup::FondFolder> {
+    let dir = file.parent()?;
+    if dir.file_name()? != FOND_APP || dir.join(".git").exists() {
+        return None;
+    }
+    let lock_dir = fond_backup::fond_dir()?;
+    fond_backup::FondFolder::open(dir.parent()?, &lock_dir).ok()
+}
+
+/// Who commits, from git's own settings, the same ones a plain commit uses.
+pub fn author(dir: &Path) -> Result<fond_backup::Author, String> {
+    let get = |key: &str| {
+        run(dir, &["config", key])
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    match (get("user.name"), get("user.email")) {
+        (Some(name), Some(email)) => Ok(fond_backup::Author { name, email }),
+        _ => Err(
+            "git doesn't know your name and email yet, so it can't record who made a change"
+                .to_string(),
+        ),
+    }
 }
 
 /// The file's path relative to the repository root, which is what `git show
@@ -101,6 +136,14 @@ pub fn commit(file: &Path, message: &str) -> Result<Option<String>, String> {
         .to_string();
     if !has_uncommitted_changes(file) {
         return Ok(None);
+    }
+    if let Some(folder) = fond_folder_of(file) {
+        // Only this one file goes into the commit, under the Fond folder's lock, so another
+        // Fond app's files and a backup running at the same moment are never caught up in it.
+        let who = author(&dir)?;
+        return folder
+            .commit_paths(FOND_APP, &[PathBuf::from(&name)], message, &who)
+            .map_err(|e| e.to_string());
     }
     run(&dir, &["add", "--", &name])?;
     run(&dir, &["commit", "-m", message, "--", &name])?;
@@ -225,5 +268,43 @@ mod tests {
         std::fs::write(&file, "a: {}\n").unwrap();
         init(&file).unwrap();
         assert!(is_repo(&file));
+    }
+
+    /// In the Fond folder, a snapshot commits the data file alone, under the Fond folder's
+    /// lock: another app's files beside it stay out, and history and restore still work.
+    #[test]
+    fn in_the_fond_folder_a_snapshot_commits_only_the_data_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lock = tmp.path().join("fond");
+        // The only test that sets this; nothing else here reads the Fond profile folder.
+        std::env::set_var("FOND_DATA_DIR", &lock);
+        let root = tmp.path().join("fond-svoboda");
+        let me = fond_backup::Author {
+            name: "Test".into(),
+            email: "test@example.com".into(),
+        };
+        fond_backup::FondFolder::create(&root, &lock, "svoboda", &me).unwrap();
+        run(&root, &["config", "user.email", "test@example.com"]).unwrap();
+        run(&root, &["config", "user.name", "Test"]).unwrap();
+        std::fs::create_dir_all(root.join("Skrizhal")).unwrap();
+        std::fs::create_dir_all(root.join("Zerkalo")).unwrap();
+        std::fs::write(root.join("Zerkalo/sermon.typ"), "= Advent\n").unwrap();
+        let file = root.join("Skrizhal/cv-elements.yaml");
+        std::fs::write(&file, "a:\n  category: Award\n  title: First\n").unwrap();
+
+        assert!(fond_folder_of(&file).is_some());
+        assert!(is_repo(&file));
+        assert!(init(&file).is_err(), "no repository inside the Fond folder");
+        assert!(commit(&file, "first").unwrap().is_some());
+        let tracked = run(&root, &["ls-files"]).unwrap();
+        assert!(tracked.contains("Skrizhal/cv-elements.yaml"));
+        assert!(!tracked.contains("Zerkalo/sermon.typ"));
+
+        std::fs::write(&file, "a:\n  category: Award\n  title: Second\n").unwrap();
+        commit(&file, "second").unwrap();
+        let log = history(&file, 10).unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(file_at(&file, &log[1].hash).unwrap().contains("First"));
+        assert!(!has_uncommitted_changes(&file));
     }
 }

@@ -4,6 +4,7 @@ pub mod changelog;
 pub mod detail;
 pub mod dialogs;
 pub mod field_guide;
+pub mod fond_move;
 pub mod health;
 pub mod history;
 pub mod profiles;

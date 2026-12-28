@@ -198,6 +198,9 @@ pub fn show_preferences(
     path_row.add_suffix(&change_button);
     group.add(&path_row);
     page.add(&group);
+    if let Some(fond) = super::fond_move::group(&dialog, state, on_change, &path_row) {
+        page.add(&fond);
+    }
     dialog.add(&page);
 
     {
