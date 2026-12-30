@@ -188,6 +188,11 @@ fn move_in(state: &SharedState, old: &Path) -> Result<PathBuf, String> {
                     "{} is already there, from an earlier move; nothing was copied over it",
                     shown(&p)
                 ),
+                fond_backup::BackupError::ChangedInBoth(_) => {
+                    "your CV elements changed both here and in the Fond folder's copy since the \
+                     move. Nothing was copied; make the two the same, then try again"
+                        .to_string()
+                }
                 fond_backup::BackupError::FolderMissing(p) => format!(
                     "your Fond folder isn't at {} any more; Skrizhal won't make a new one in its \
                  place",
