@@ -47,6 +47,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.8.1" date="2026-12-31">
+      <description>
+        <p>0.8.1 "Back on the Shelf": moving your CV elements into the Fond folder again, after switching back, picks up the copy already there instead of stopping; nothing is replaced that isn't already in the Fond folder's backup.</p>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-12-28">
       <description>
         <p>0.8.0 "One Shelf" — Preferences can move your CV elements into your Fond folder, beside your other Fond work, which backs itself up to one private repository. The file is copied and checked, the old file and its history stay as they are, and Use Old File Again switches back. Snapshots there commit only your CV elements.</p>

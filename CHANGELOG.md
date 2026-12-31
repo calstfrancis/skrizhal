@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.8.1] "Back on the Shelf" — 2026-12-31 — Moving into the Fond folder again
+
+### Fixed
+
+- **Moving into the Fond folder again.** After switching back to the old file, moving the CV elements in again stopped because the Fond folder already had a copy. It now takes the old file if only it changed since, keeps the Fond copy if only that changed, and stops without copying if both did. The Fond copy is replaced only when its version is already in the Fond folder's backup, and the old file is never changed.
+
 ## [0.8.0] "One Shelf" — 2026-12-28 — Your CV elements in the Fond folder
 
 ### Added
